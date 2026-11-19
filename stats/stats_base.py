@@ -158,21 +158,8 @@ class StatsLayout(QtWidgets.QVBoxLayout):
 
         return menu
 
-    def _buildFilterGroup(self, name: str):
-        layout = QtWidgets.QVBoxLayout()
-
-        self.txtFilter = QtWidgets.QLineEdit()
-        self.txtFilter.setPlaceholderText("Regex pattern")
-        self.txtFilter.textChanged.connect(self._onFilterChanged)
-        layout.addWidget(self.txtFilter)
-
-        btnClearFilter = QtWidgets.QPushButton("Clear")
-        btnClearFilter.clicked.connect(lambda: self.txtFilter.setText(""))
-        layout.addWidget(btnClearFilter)
-
-        group = QtWidgets.QGroupBox(f"Filter {name}")
-        group.setLayout(layout)
-        return group
+    def _buildFilterGroup(self, name: str) -> StatsFilterGroupBox:
+        return StatsFilterGroupBox(name, self)
 
     def _buildExportGroup(self):
         layout = QtWidgets.QVBoxLayout()
@@ -247,22 +234,6 @@ class StatsLayout(QtWidgets.QVBoxLayout):
     def clearFileSelection(self):
         if self._enableFileUpdate:
             self.listFiles.clearSelection()
-
-
-    @Slot()
-    def _onFilterChanged(self, text: str):
-        regex = QRegularExpression(text, QRegularExpression.PatternOption.CaseInsensitiveOption)
-        if not regex.isValid():
-            self.txtFilter.setStyleSheet(f"color: {colorlib.RED}")
-            return
-
-        self.txtFilter.setStyleSheet(None)
-
-        # When filter only shows 1 row, it doesn't display files. Clear selection as a workaround.
-        # Disable signals as they mess things up and select new files during update.
-        with QSignalBlocker(self.view.selectionModel()):
-            self.view.selectionModel().clear()
-            self.proxyModel.setFilterRegularExpression(regex)
 
 
     @Slot()
@@ -347,7 +318,7 @@ class StatsLayout(QtWidgets.QVBoxLayout):
 class MenuViewMixin:
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.menu: QtWidgets.QMenu = None
+        self.menu: QtWidgets.QMenu | None = None
         self.menuIndex: QModelIndex | None = None
 
     #@override
@@ -593,6 +564,49 @@ class StatsLoadGroupBox(QtWidgets.QGroupBox):
             self._task.signals.end.disconnect()
             self._task.terminate()
             self._onTaskEnded()
+
+
+
+class StatsFilterGroupBox(QtWidgets.QGroupBox):
+    def __init__(self, name: str, statsLayout: StatsLayout):
+        super().__init__(f"Filter {name}")
+        self.statsLayout = statsLayout
+
+        layout = QtWidgets.QVBoxLayout()
+        self._build(layout)
+        self.setLayout(layout)
+
+    def _build(self, layout: QtWidgets.QVBoxLayout):
+        self.txtFilter = qtlib.AbortableLineEdit()
+        self.txtFilter.setPlaceholderText("Regex pattern")
+        self.txtFilter.textChanged.connect(self._updateFilter)
+        layout.addWidget(self.txtFilter)
+
+        self.btnClearFilter = qtlib.SaveButton("Clear")
+        self.btnClearFilter.clicked.connect(self._clearFilter)
+        layout.addWidget(self.btnClearFilter)
+
+    @Slot()
+    def _clearFilter(self):
+        self.txtFilter.setText("")
+
+    @Slot()
+    def _updateFilter(self, text: str):
+        self.btnClearFilter.setChanged(bool(text))
+
+        regex = QRegularExpression(text, QRegularExpression.PatternOption.CaseInsensitiveOption)
+        if not regex.isValid():
+            self.txtFilter.setStyleSheet(f"color: {colorlib.RED}")
+            return
+
+        self.txtFilter.setStyleSheet("")
+
+        # When filter only shows 1 row, it doesn't display files. Clear selection as a workaround.
+        # Disable signals as they mess things up and select new files during update.
+        view = self.statsLayout.view
+        with QSignalBlocker(view.selectionModel()):
+            view.selectionModel().clear()
+            self.statsLayout.proxyModel.setFilterRegularExpression(regex)
 
 
 

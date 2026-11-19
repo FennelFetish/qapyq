@@ -1,8 +1,9 @@
 from __future__ import annotations
+import weakref
 from typing import Iterable, Callable
 from typing_extensions import override
 from PySide6 import QtWidgets, QtGui
-from PySide6.QtCore import Qt, Slot, Signal, QAbstractItemModel, QModelIndex
+from PySide6.QtCore import Qt, Slot, Signal, QSignalBlocker, QAbstractItemModel, QModelIndex
 from lib.captionfile import FileTypeSelector
 from lib.util import CaptionSplitter
 import lib.qtlib as qtlib
@@ -13,7 +14,7 @@ from caption.caption_container import CaptionContainer
 from caption.caption_groups import CaptionControlGroup
 from caption.caption_preset import CaptionPreset, CaptionPresetConditional, MutualExclusivity
 from caption.caption_highlight import MatcherNode
-from .stats_base import StatsLayout, StatsTableView, StatsLoadGroupBox, StatsBaseProxyModel, StatsLoadTask, ExportCsv
+from .stats_base import StatsLayout, StatsTableView, StatsLoadGroupBox, StatsFilterGroupBox, StatsBaseProxyModel, StatsLoadTask, ExportCsv
 
 
 class TagStats(QtWidgets.QWidget):
@@ -296,6 +297,7 @@ class TagProxyModel(StatsBaseProxyModel):
     def __init__(self):
         super().__init__()
         self.setFilterKeyColumn(0)
+        self.filterTags: set[str] | None = None
 
     @override
     def getFiles(self, sourceIndex: QModelIndex) -> set[str]:
@@ -312,6 +314,77 @@ class TagProxyModel(StatsBaseProxyModel):
                 case 2: return len(dataRight.files) < len(dataLeft.files)
 
         return super().lessThan(left, right)
+
+    def filterAcceptsRow(self, sourceRow: int, sourceParent: QModelIndex) -> bool:
+        if not self.filterTags:
+            return super().filterAcceptsRow(sourceRow, sourceParent)
+
+        index = self.sourceModel().index(sourceRow, 0, sourceParent)
+        tag: str = self.sourceModel().data(index, TagModel.ROLE_TAG)
+        return tag in self.filterTags
+
+
+
+class TagFilterGroupBox(StatsFilterGroupBox):
+    def __init__(self, name: str, statsLayout: TagStatsLayout, proxyModel: TagProxyModel):
+        super().__init__(name, statsLayout)
+        self._proxyModel = proxyModel
+
+    @override
+    def _build(self, layout: QtWidgets.QVBoxLayout):
+        btnGroupFilter = QtWidgets.QPushButton("By Group")
+        btnGroupFilter.setMenu(GroupFilterMenu(self, btnGroupFilter))
+        layout.addWidget(btnGroupFilter)
+
+        super()._build(layout)
+
+    @override
+    @Slot()
+    def _clearFilter(self):
+        self._proxyModel.filterTags = None
+        self.txtFilter.setEnabled(True)
+        super()._clearFilter()
+
+    def setGroupFilter(self, groupRef: weakref.ref[CaptionControlGroup]):
+        if (group := groupRef()) is None:
+            return
+
+        if filterTags := set(group.captionsExpandWildcards):
+            self._proxyModel.filterTags = filterTags
+            with QSignalBlocker(self.txtFilter):
+                self.txtFilter.setEnabled(False)
+                self.txtFilter.setText(f"Group: {group.name}")
+
+            self._updateFilter(" ")  # Non-empty so clear button turns red; regex is not used when 'filterTags' is set
+
+
+class GroupFilterMenu(QtWidgets.QMenu):
+    def __init__(self, filterBox: TagFilterGroupBox, parent: QtWidgets.QWidget):
+        super().__init__("Group Filter Menu", parent=parent)
+        self.filterBox = filterBox
+        self.aboutToShow.connect(self._updateGroups)
+
+    @Slot()
+    def _updateGroups(self):
+        self.clear()
+
+        captionWin: CaptionContainer | None = self.filterBox.statsLayout.tab.getWindowContent("caption")
+        if not captionWin:
+            act = self.addAction("Caption Window is not open")
+            act.setEnabled(False)
+            return
+
+        hasGroups = False
+        for group in captionWin.ctx.groups.groups:
+            if any(group.buttons):
+                groupRef = weakref.ref(group)
+                act = self.addAction(group.name)
+                act.triggered.connect(lambda checked, groupRef=groupRef: self.filterBox.setGroupFilter(groupRef))
+                hasGroups = True
+
+        if not hasGroups:
+            act = self.addAction("No groups")
+            act.setEnabled(False)
 
 
 
@@ -479,9 +552,14 @@ class TagTableView(StatsTableView):
 
 class TagStatsLayout(StatsLayout):
     def __init__(self, tagStats: TagStats, tab: ImgTab, proxyModel: StatsBaseProxyModel, tableView: QtWidgets.QTableView, row=0):
-        super().__init__(tab, "Tags", proxyModel, tableView, row)
         self.tagStats = tagStats
+        super().__init__(tab, "Tags", proxyModel, tableView, row)
 
+    @override
+    def _buildFilterGroup(self, name: str) -> StatsFilterGroupBox:
+        return TagFilterGroupBox(name, self, self.tagStats.proxyModel)
+
+    @override
     def _buildFilesMenu(self, parent) -> QtWidgets.QMenu:
         menu = super()._buildFilesMenu(parent)
 
