@@ -92,6 +92,8 @@ class BatchFileRunner(CliBatchRunner):
 def readArgs() -> argparse.Namespace:
     argParser = argparse.ArgumentParser(description="Run qapyq's Batch File.")
     argParser.add_argument("--src", action="append", type=str, required=True, help="Source folder(s) to load files from. Can be passed multiple times.")
+    argParser.add_argument("--filter", type=str, default="", help="Filter template: Only load files for which this template evaluates to non-empty.")
+
     argParser.add_argument("--mode", "-m", choices=("copy", "move", "symlink"), required=True, help="How to transfer files to the destination.")
     argParser.add_argument("--base", type=str, default="", help="Base path used to resolve relative parts of the template. Defaults to the common root of all source files.")
     argParser.add_argument("--flat", action="store_true", help="Flatten destination folder structure instead of preserving subfolders.")

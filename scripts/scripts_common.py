@@ -73,8 +73,9 @@ class ConfirmLinePrinter:
 T = TypeVar("T", bound=BatchTask)
 
 class CliBatchRunner(Generic[T], QObject):
-    signalLoad = Signal()
-    signalRun  = Signal()
+    signalLoad   = Signal()
+    signalFilter = Signal()
+    signalRun    = Signal()
 
     def __init__(self, app: QCoreApplication, name: str, args: argparse.Namespace):
         super().__init__()
@@ -85,12 +86,14 @@ class CliBatchRunner(Generic[T], QObject):
         self.filelist = FileList()
         self.filelist.addSelectionListener(self)
         self.srcPaths = [os.path.normpath(os.path.join(Config.pathExport, path)) for path in args.src]
+        self.filterTemplate = str(args.filter)
 
         self.log = ScriptLogHandler()
         self._task: T | None = None
         self._pbar: tqdm | None = None
 
         self.signalLoad.connect(self.loadFiles, Qt.ConnectionType.QueuedConnection)
+        self.signalFilter.connect(self.filterFiles, Qt.ConnectionType.QueuedConnection)
         self.signalRun.connect(self.runTask, Qt.ConnectionType.QueuedConnection)
 
     def abort(self):
@@ -109,7 +112,33 @@ class CliBatchRunner(Generic[T], QObject):
 
     def onFileSelectionChanged(self, selection):
         if not self.filelist.isLoading():
-            self.signalRun.emit()
+            self.signalFilter.emit()
+
+
+    @Slot()
+    def filterFiles(self):
+        if self.filterTemplate:
+            predKeep = self.createFileFilter()
+            self.filelist.filterFiles(predKeep)
+
+            numFiles = len(self.filelist.files)
+            filesStr = "file" if numFiles == 1 else "files"
+            print(f"{numFiles} {filesStr} passed filter template")
+
+        self.signalRun.emit()
+
+    def createFileFilter(self):
+        from lib.template_parser import TemplateVariableParser
+        parser = TemplateVariableParser()
+        parser.stripMultiWhitespace = False
+
+        template = self.filterTemplate
+
+        def keepFile(file: str) -> bool:
+            parser.setup(file)
+            return bool(parser.parse(template))
+
+        return keepFile
 
 
     def _buildTask(self, args: argparse.Namespace) -> T:

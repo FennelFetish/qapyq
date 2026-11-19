@@ -137,6 +137,7 @@ class BatchApplyRunner(CliBatchRunner):
 def readArgs() -> argparse.Namespace:
     argParser = argparse.ArgumentParser(description="Run qapyq's Batch Apply.")
     argParser.add_argument("--src", action="append", type=str, required=True, help="Source folder(s) to load files from. Can be passed multiple times.")
+    argParser.add_argument("--filter", type=str, default="", help="Filter template: Only load files for which this template evaluates to non-empty.")
 
     argParser.add_argument("--dest", "-d", type=str, required=True, help="Destination key, e.g. 'tags.tags', 'captions.final' or 'text' for separate text files, 'singletext' for a single text file.")
     argParser.add_argument("--singletext-path", type=str, help="Path to output file for 'singletext' destination.")
