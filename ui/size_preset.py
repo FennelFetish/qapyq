@@ -6,16 +6,54 @@ from config import Config
 
 
 class SizeBucket:
-    def __init__(self, w: int, h: int, length: int = -1):
+    BUCKET_SPLIT = re.compile(r'[ ,x]+')
+    INACTIVE_PREFIX = "#"
+
+    def __init__(self, w: int, h: int, length: int = -1, active: bool = True):
         self.w = w
         self.h = h
         self.length = length
+        self.active = active
+
         self.area = w*h
         self.aspect = w/h
 
     def __str__(self) -> str:
-        return f"{self.w}x{self.h}" if (self.length < 0) else f"{self.w}x{self.h}x{self.length}"
+        return "".join((
+            "" if self.active else "#",
+            f"{self.w}x{self.h}",
+            "" if self.length < 0 else f"x{self.length}",
+        ))
 
+    @classmethod
+    def filterActivePresets(cls, presets: list[str]) -> list[str]:
+        return [preset[0] for preset in map(cls._parseActive, presets) if preset[1]]
+
+    @classmethod
+    def parse(cls, text: str) -> 'SizeBucket | None':
+        textStrip, active = cls._parseActive(text)
+        if not textStrip:
+            return None
+
+        elements = cls.BUCKET_SPLIT.split(textStrip)
+        if len(elements) not in (2, 3):
+            raise ValueError(f"Invalid element count for bucket size: {text!r}")
+
+        try:
+            w = int(elements[0])
+            h = int(elements[1])
+            length = int(elements[2]) if len(elements) == 3 else -1
+            return SizeBucket(w, h, length, active)
+
+        except ValueError:
+            raise ValueError(f"Invalid format for bucket size: {text!r}")
+
+    @classmethod
+    def _parseActive(cls, text: str) -> tuple[str, bool]:
+        text = text.strip()
+        active = not text.startswith(cls.INACTIVE_PREFIX)
+        text = text.lstrip(cls.INACTIVE_PREFIX).lstrip()
+        return text, active
 
 
 
@@ -40,40 +78,31 @@ class SizePresetWidget(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
 
-        layout.addWidget(QtWidgets.QLabel("Width x Height (x Length), one per line:"))
+        layout.addWidget(QtWidgets.QLabel("Width x Height (x Frames), one per line.\nPrefix # disables a line."))
 
         self.txtBuckets = QtWidgets.QPlainTextEdit()
         layout.addWidget(self.txtBuckets)
 
         self.setLayout(layout)
 
-    def parseSizeBuckets(self, includeSwapped=False) -> list[SizeBucket]:
-        lines = self.txtBuckets.toPlainText().splitlines()
-        buckets = []
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-
-            elements = self.BUCKET_SPLIT.split(line)
-            if len(elements) not in (2, 3):
-                print(f"Invalid format for bucket size: {line}")
-                continue
-
+    def parseSizeBuckets(self, includeSwapped: bool = False, includeInactive: bool = False) -> list[SizeBucket]:
+        buckets = list[SizeBucket]()
+        for line in self.txtBuckets.toPlainText().splitlines():
             try:
-                w = int(elements[0].strip())
-                h = int(elements[1].strip())
-                length = int(elements[2].strip()) if len(elements) == 3 else -1
-                buckets.append(SizeBucket(w, h, length))
+                bucket = SizeBucket.parse(line)
+                if bucket is None or not (includeInactive or bucket.active):
+                    continue
 
-                if includeSwapped and w != h:
-                    buckets.append(SizeBucket(h, w, length))
-            except ValueError:
-                print(f"Invalid format for bucket size: {line}")
+                buckets.append(bucket)
+                if includeSwapped and bucket.w != bucket.h:
+                    buckets.append(SizeBucket(bucket.h, bucket.w, bucket.length, bucket.active))
+
+            except ValueError as ex:
+                print(str(ex))
 
         return buckets
 
-    @Slot()
+    @Slot(list)
     def reloadSizeBuckets(self, presets: list[str] | None = None):
         if presets is None:
             presets = Config.cropSizePresets
@@ -83,7 +112,7 @@ class SizePresetWidget(QtWidgets.QWidget):
 
     @Slot()
     def saveSizeBuckets(self):
-        buckets = [str(bucket) for bucket in self.parseSizeBuckets()]
+        buckets = [str(bucket) for bucket in self.parseSizeBuckets(includeInactive=True)]
         Config.cropSizePresets = buckets
         SIZE_PRESET_SIGNALS.sizePresetsUpdated.emit(buckets)
 
@@ -133,12 +162,12 @@ class SizePresetComboBox(qtlib.MenuComboBox):
         self.currentTextChanged.connect(self._onPresetSelected)
         SIZE_PRESET_SIGNALS.sizePresetsUpdated.connect(self.reloadPresets)
 
-    @Slot()
+    @Slot(list)
     def reloadPresets(self, presets: list[str]):
         with QSignalBlocker(self):
             self.clear()
             self.addItemWithoutMenuAction("")
-            self.addItems(presets)
+            self.addItems(SizeBucket.filterActivePresets(presets))
 
             self.addSeparator()
             actShowSetup = self.addMenuAction("Setup Sizes...")
@@ -149,20 +178,16 @@ class SizePresetComboBox(qtlib.MenuComboBox):
         win = SizePresetWindow(self)
         win.exec()
 
-    @Slot()
+    @Slot(str)
     def _onPresetSelected(self, text: str):
-        if not text:
-            return
-
-        w, h, *length = text.split("x")
         try:
-            l = int(length[0]) if length else -1
-            self.presetSelected.emit(int(w), int(h), l)
-        except ValueError:
-            print(f"Warning: Invalid size preset: '{text}'")
-
-        with QSignalBlocker(self):
-            self.setCurrentIndex(0)
+            if bucket := SizeBucket.parse(text):
+                self.presetSelected.emit(bucket.w, bucket.h, bucket.length)
+        except ValueError as ex:
+            print(f"Warning: Invalid size preset: {ex}")
+        finally:
+            with QSignalBlocker(self):
+                self.setCurrentIndex(0)
 
     def selectFirstPreset(self):
         self.setCurrentIndex(1)

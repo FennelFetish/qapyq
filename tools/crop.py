@@ -4,13 +4,13 @@ import cv2 as cv
 import numpy as np
 from PySide6.QtCore import Qt, Slot, QPointF, QRect, QRectF, QSize, QThreadPool
 from PySide6.QtGui import QBrush, QPen, QColor, QPainterPath, QPolygonF, QTransform, QCursor, QPixmap
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem, QMenu
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem
 from lib import qtlib, videorw
 from lib.filelist import DataKeys
 from tools.tool import MediaEvent
 from ui.imgview import ImgView, MediaItemType
 from ui.effect import ConfirmRect
-from ui.size_preset import SIZE_PRESET_SIGNALS
+from ui.size_preset import SizeBucket, SIZE_PRESET_SIGNALS
 import ui.export_settings as export
 from config import Config
 from .view import ViewTool
@@ -658,7 +658,7 @@ class CropContextMenu(qtlib.AutoCloseMenu):
 
         self.addSeparator()
 
-        for size in presets:
+        for size in SizeBucket.filterActivePresets(presets):
             actSize = self.addAction(size)
             actSize.triggered.connect(lambda chosen, text=size: self._onSizeSelected(text))
 
@@ -671,9 +671,9 @@ class CropContextMenu(qtlib.AutoCloseMenu):
         self.cropTool.resetSelection(self.getMousePos())
 
     def _onSizeSelected(self, text: str):
-        w, h, *length = text.split("x")
-        l = int(length[0]) if length else -1
-        self.cropTool._toolbar.selectSizePreset(int(w), int(h), l)
+        if bucket := SizeBucket.parse(text):
+            self.cropTool._toolbar.selectSizePreset(bucket.w, bucket.h, bucket.length)
+
         self.cropTool.updateSelection(self.getMousePos())
 
     @Slot()
