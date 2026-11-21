@@ -605,24 +605,32 @@ class BaseProxyStyle(QtWidgets.QProxyStyle):
         self.setParent(QtWidgets.QApplication.instance())
 
 
+class MenuHighlightStyle(BaseProxyStyle):
+    "Highlights bold menu entries by drawing a colored background behind them."
+
+    _instance: 'MenuHighlightStyle | None' = None
+
+    def __init__(self, palette: QtGui.QPalette):
+        super().__init__()
+        self._bgColor = palette.color(QtGui.QPalette.ColorRole.Highlight)
+        self._bgColor.setAlphaF(0.2)
+
+    @classmethod
+    def getInstance(cls, paletteWidget: QtWidgets.QWidget) -> 'MenuHighlightStyle':
+        if cls._instance is None:
+            cls._instance = cls(paletteWidget.palette())
+        return cls._instance
+
+    @override
+    def drawControl(self, element, option: QtWidgets.QStyleOption, painter: QtGui.QPainter, widget=None):
+        # For CE_MenuItem, 'option' is of type QtWidgets.QStyleOptionMenuItem with 'font' attribute
+        if element == QtWidgets.QStyle.ControlElement.CE_MenuItem and option.font.bold():
+            painter.fillRect(option.rect, self._bgColor)
+        super().drawControl(element, option, painter, widget)
+
+
 
 class MenuComboBox(QtWidgets.QComboBox):
-    class MenuHighlightStyle(BaseProxyStyle):
-        def __init__(self, palette: QtGui.QPalette):
-            super().__init__()
-            self._bgColor = palette.color(QtGui.QPalette.ColorRole.Highlight)
-            self._bgColor.setAlphaF(0.2)
-
-        @override
-        def drawControl(self, element, option: QtWidgets.QStyleOption, painter: QtGui.QPainter, widget=None):
-            # For CE_MenuItem, 'option' is of type QtWidgets.QStyleOptionMenuItem with 'font' attribute
-            if element == QtWidgets.QStyle.ControlElement.CE_MenuItem and option.font.bold():
-                painter.fillRect(option.rect, self._bgColor)
-            super().drawControl(element, option, painter, widget)
-
-    MENU_STYLE: MenuHighlightStyle = None
-
-
     def __init__(self, title: str = None, menuClass=QtWidgets.QMenu):
         super().__init__()
         self.menuClass = menuClass
@@ -639,9 +647,7 @@ class MenuComboBox(QtWidgets.QComboBox):
         self._activeActions: list[QtGui.QAction] = list()
         self._nextIndex = 0
 
-        if MenuComboBox.MENU_STYLE is None:
-            MenuComboBox.MENU_STYLE = MenuComboBox.MenuHighlightStyle(self.palette())
-        self.menu.setStyle(MenuComboBox.MENU_STYLE)
+        self.menu.setStyle(MenuHighlightStyle.getInstance(self))
 
 
     def _updateActiveActions(self):
@@ -734,7 +740,7 @@ class MenuComboBox(QtWidgets.QComboBox):
             parentMenu = self.menu
 
         submenu = self.menuClass(text, parentMenu)
-        submenu.setStyle(self.MENU_STYLE)
+        submenu.setStyle(MenuHighlightStyle.getInstance(self))
         parentMenu.addMenu(submenu)
         self._submenus.append(submenu)
         return submenu

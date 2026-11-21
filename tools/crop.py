@@ -3,7 +3,7 @@ from typing_extensions import override
 import cv2 as cv
 import numpy as np
 from PySide6.QtCore import Qt, Slot, QPointF, QRect, QRectF, QSize, QThreadPool
-from PySide6.QtGui import QBrush, QPen, QColor, QPainterPath, QPolygonF, QTransform, QCursor, QPixmap
+from PySide6.QtGui import QBrush, QPen, QColor, QPainterPath, QPolygonF, QTransform, QCursor, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem
 from lib import qtlib, videorw
 from lib.filelist import DataKeys
@@ -642,9 +642,14 @@ class CropContextMenu(qtlib.AutoCloseMenu):
     def __init__(self, cropTool: CropTool):
         super().__init__()
         self.cropTool = cropTool
+        self._horizontal: bool | None = None
 
         self.onSizePresetsUpdated(Config.cropSizePresets)
         SIZE_PRESET_SIGNALS.sizePresetsUpdated.connect(self.onSizePresetsUpdated)
+
+        self.aboutToShow.connect(self._onShow)
+
+        self.setStyle(qtlib.MenuHighlightStyle.getInstance(self))
 
     @Slot()
     def onSizePresetsUpdated(self, presets: list[str]):
@@ -659,8 +664,13 @@ class CropContextMenu(qtlib.AutoCloseMenu):
         self.addSeparator()
 
         for size in SizeBucket.filterActivePresets(presets):
-            actSize = self.addAction(size)
-            actSize.triggered.connect(lambda chosen, text=size: self._onSizeSelected(text))
+            try:
+                if bucket := SizeBucket.parse(size):
+                    actSize = self.addAction(size)
+                    actSize.setData(bucket)
+                    actSize.triggered.connect(lambda chosen, bucket=bucket: self._onSizeSelected(bucket))
+            except ValueError as ex:
+                print(f"Error while building crop context menu: {ex}")
 
     def getMousePos(self) -> QPointF:
         mousePos = self.cropTool._imgview.mapFromGlobal( QCursor.pos() )
@@ -670,13 +680,62 @@ class CropContextMenu(qtlib.AutoCloseMenu):
     def _onResetSelection(self):
         self.cropTool.resetSelection(self.getMousePos())
 
-    def _onSizeSelected(self, text: str):
-        if bucket := SizeBucket.parse(text):
-            self.cropTool._toolbar.selectSizePreset(bucket.w, bucket.h, bucket.length)
-
+    def _onSizeSelected(self, bucket: SizeBucket):
+        self.cropTool._toolbar.selectSizePreset(bucket.w, bucket.h, bucket.length)
         self.cropTool.updateSelection(self.getMousePos())
 
     @Slot()
     def _onSwap(self):
         self.cropTool._toolbar.sizeSwap()
         self.cropTool.updateSelection(self.getMousePos())
+
+    @Slot()
+    def _onShow(self):
+        diff = self.cropTool._targetWidth - self.cropTool._targetHeight
+        self._horizontal = (diff > 0) if diff else None
+        self._updateActiveSize()
+
+    def _updateActiveSize(self):
+        font = self.font()
+        fontBold = self.font()
+        fontBold.setBold(True)
+
+        bucket: SizeBucket
+        for act in self.actions():
+            if bucket := act.data():
+                act.setFont(fontBold if self._bucketMatch(bucket) else font)
+
+    def _bucketMatch(self, bucket: SizeBucket) -> bool:
+        w = self.cropTool._targetWidth
+        h = self.cropTool._targetHeight
+        return (bucket.w == w and bucket.h == h) or (bucket.w == h and bucket.h == w)
+
+    @override
+    def wheelEvent(self, event: QWheelEvent):
+        delta = event.angleDelta().y()
+        if delta == 0:
+            return
+
+        offset = 1 if delta < 0 else -1
+        index = -offset
+
+        bucket: SizeBucket
+        buckets: list[SizeBucket] = []
+        for act in self.actions():
+            if bucket := act.data():
+                buckets.append(bucket)
+                if self._bucketMatch(bucket):
+                    index = len(buckets) - 1
+
+        if not buckets:
+            return
+
+        index = (index + offset) % len(buckets)
+        bucket = buckets[index]
+
+        w, h = (bucket.w, bucket.h)
+        if self._horizontal is not None:
+            w, h = sorted((w, h), reverse=self._horizontal)
+
+        self.cropTool._toolbar.selectSizePreset(w, h, bucket.length)
+        self._updateActiveSize()
