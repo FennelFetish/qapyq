@@ -21,6 +21,9 @@ sentencepiece
 ultralytics
 onnx
 
+# PixAI Tagger v1.0
+timm
+
 # BriaAI RMBG
 kornia
 

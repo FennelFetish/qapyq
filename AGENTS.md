@@ -179,6 +179,12 @@ prompts, cascade templates and export paths).
 `ViewTool` (`view.py`) adds the viewport↔image coordinate mapping that every other tool builds on —
 **subclass `ViewTool`, not `Tool`.**
 
+Careful: `Tool` has a `_imgview` attribute that is set in `onEnabled`, then set to None in `onDisabled`.
+This attribute is annotated with `ImgView` only to aid IDEs and hide warnings. The tool's methods are
+generally only called while enabled, so the attribute is available. Lifecycle bugs will thus surface
+in tests when the attribute is used on a disabled tool. If absolutely necessary in special cases,
+use `self.tab.imgview`.
+
 - `tool.py` — the `Tool` base class and the `MediaEvent` enum.
 - `view.py` — `ViewTool`: coordinate mapping, default drop zones, arrow-key file/folder navigation,
   status-bar media info.
@@ -302,7 +308,7 @@ shared progress bars. Each task tab implements `getConfirmOps()` (bullets + "nee
 - `batch_task.py` — `BatchTask`, `BatchInferenceTask`, `BatchTaskHandler`, `BatchUtil`, `BatchProgressUpdate`.
 - `batch_caption.py` — generate captions/tags into the `.json` sidecars via inference.
 - `batch_rules.py` — apply caption rules from one JSON key to another, no inference. Reuses
-  `CaptionRulesProcessor` and the conditionals/groups widgets; exposed to Stats.
+  `CaptionRulesProcessor` and the conditionals/groups widgets; exposed to Stats for context menu shortcuts.
 - `batch_transform.py` — send existing captions to an LLM and store the result in another key.
 - `batch_apply.py` — render a template into a destination (`.txt`, JSON key, cascade template), with
   optional backup of the old value and deletion of the sidecars. No inference.
@@ -356,8 +362,9 @@ shared progress bars. Each task tab implements `getConfirmOps()` (bullets + "nee
   `=== name` (new conversation), `>>> text` (assistant prefill), with `?` for hidden and `!` for thinking.
 - `caption/` — one module per VLM architecture: `florence2`, `internvl`, `joycaption`, `llamacpp`,
   `molmo`, `ovis16`, `ovis2`, `ovis25`, `qwen2vl`, `qwen25vl` (also dispatching Qwen3-VL).
-- `tag/` — `tag.py` (base: thresholds, video batching, adaptive thresholding), `wd.py`, `pixai.py`,
-  `joytag.py` + `JoytagModels.py` (a **vendored upstream** model definition — not qapyq code).
+- `tag/` — `tag.py` (base: thresholds, video batching, adaptive thresholding), `wd.py`, `pixai.py`
+  (v0.9, ONNX), `pixai_v1.py` (v1.0, transformers/torch), `joytag.py` + `JoytagModels.py`
+  (a **vendored upstream** model definition — not qapyq code).
 - `mask/` — `yolo.py` (detection), `briarmbg.py`, `inspyrenet.py` (segmentation), `llamacpp_detect.py`.
 - `misc/` — `upscale.py` (spandrel, tiled), `vae.py` (diffusers, per-family config), `tokens.py`
   (CLIP tokenizer; cannot be named `tokenize.py` because it shadows the stdlib module).

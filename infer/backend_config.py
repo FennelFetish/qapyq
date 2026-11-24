@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Any
+from typing import Any, NamedTuple, TypeVar
 
 
 class BackendTypes(Enum):
@@ -30,7 +30,18 @@ class BackendDef:
         self.name = name
         self.type = type
         self.pathMode = pathMode if pathMode is not None else DefaultPathModes[type]
-        self.features = features
+        self.features = frozenset(features)
+
+
+class TagCategoryDef(NamedTuple):
+    name: str
+    threshold: float | None
+    onlyMax: bool = False
+
+class TagBackendDef(BackendDef):
+    def __init__(self, name: str, type: BackendTypes, *categories: TagCategoryDef, features: set[str] = set()):
+        super().__init__(name, type, None, features)
+        self.categories = categories
 
 
 BackendsCaption = {
@@ -57,9 +68,31 @@ BackendsLLM = {
 }
 
 BackendsTag = {
-    "JoyTag":           BackendDef("joytag",            BackendTypes.TORCH),
-    "PixAI":            BackendDef("pixai-tag",         BackendTypes.ONNX),
-    "WD":               BackendDef("wd",                BackendTypes.ONNX)
+    "JoyTag":           TagBackendDef("joytag",         BackendTypes.TORCH,
+                        TagCategoryDef("", 0.4)
+    ),
+
+    "PixAI 0.9":        TagBackendDef("pixai-tag",      BackendTypes.ONNX,
+                        TagCategoryDef("character", 0.75, True),
+                        TagCategoryDef("", 0.3),
+                        features={"csv_tags"}
+    ),
+
+    "PixAI 1.0":        TagBackendDef("pixai-tag-v1",   BackendTypes.TRANSFORMERS,
+                        TagCategoryDef("rating", 0.41, True),
+                        TagCategoryDef("character", 0.27, True),
+                        TagCategoryDef("copyright", 0.24, True),
+                        TagCategoryDef("", 0.17),
+                        TagCategoryDef("style", 0.15),
+                        TagCategoryDef("meta", 0.17),
+    ),
+
+    "WD":               TagBackendDef("wd",             BackendTypes.ONNX,
+                        TagCategoryDef("rating", None),  # onlyMax is forced to True, not configurable
+                        TagCategoryDef("character", 0.85, True),
+                        TagCategoryDef("", 0.35),
+                        features={"csv_tags"}
+    )
 }
 
 BackendsMask = {
@@ -84,7 +117,9 @@ BackendsEmbedding = {
 
 
 
-def backendDefForName(backends: dict[str, BackendDef], name: str) -> BackendDef | None:
+T = TypeVar("T", bound=BackendDef)
+
+def backendDefForName(backends: dict[str, T], name: str) -> T | None:
     return next((backend for backend in backends.values() if backend.name == name), None)
 
 
@@ -176,6 +211,9 @@ class BackendLoader:
             case "pixai-tag":
                 from .tag.pixai import PixAiTag
                 return PixAiTag(config)
+            case "pixai-tag-v1":
+                from .tag.pixai_v1 import PixAiTagV1
+                return PixAiTagV1(config)
             case "wd":
                 from .tag.wd import WDTag
                 return WDTag(config)

@@ -1,42 +1,29 @@
 import numpy as np
 import onnxruntime as ort
 import torch # Not used directly, but required for GPU inference
+from typing_extensions import override
+
 from host.imagecache import ImageFile
 from config import Config
 from lib.csv import ColumnNameCsvLoader
 from infer.devmap import DevMap
-from .tag import TagBackend, ThresholdMode
-
-
-class CategoryIndexes:
-    def __init__(self):
-        self.general: list[int]   = list()
-        self.character: list[int] = list()
-        self.rating: list[int]    = list()
+from .tag import TagBackend, TagCategory, ThresholdMode
 
 
 class WDTag(TagBackend):
-    SEP = ", "
-
     DEFAULT_GENERAL_THRESH = 0.35
     DEFAULT_CHAR_THRESH = 0.85
 
-    MIN_CHAR_THRESH = 0.15
-
     def __init__(self, config: dict):
         super().__init__()
+        self.tagNames, indexes = SelectedTagsLoader.loadLabels(config["csv_path"])
 
-        self.includeRatings = False
-
-        self.includeGeneral = True
-        self.generalThresholdMode: ThresholdMode = ThresholdMode(self.DEFAULT_GENERAL_THRESH, False)
-
-        self.includeCharacters = True
-        self.characterOnlyMax = True
-        self.characterThresholdMode: ThresholdMode = ThresholdMode(self.DEFAULT_CHAR_THRESH, True, True)
+        self.general   = TagCategory(indexes.general, self.MIN_THRESH)
+        self.character = TagCategory(indexes.character, self.MIN_CHAR_THRESH)
+        self.ratings   = TagCategory(indexes.rating, 0.0)
+        self.ratings.onlyMax = True
 
         self.setConfig(config)
-        self.tagNames, self.indexes = SelectedTagsLoader.loadLabels(config.get("csv_path"))
 
         sessOpts = ort.SessionOptions()
         sessOpts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -46,7 +33,7 @@ class WDTag(TagBackend):
         # CUDAExecutionProvider needs 'import torch'
         providers = DevMap.getOnnxProviders()
 
-        self.model = ort.InferenceSession(config.get("model_path"), sess_options=sessOpts, providers=providers)
+        self.model = ort.InferenceSession(config["model_path"], sess_options=sessOpts, providers=providers)
         _, height, width, _ = self.model.get_inputs()[0].shape
         self.modelTargetSize = height
 
@@ -54,22 +41,18 @@ class WDTag(TagBackend):
         self.outputNames = [self.model.get_outputs()[0].name]
 
 
-    def __del__(self):
-        if hasattr(self, "model"):
-            del self.model
-
-
+    @override
     def setConfig(self, config: dict):
         config = config.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
 
-        self.includeRatings = bool(config.get("include_ratings", False))
+        self.general.include = bool(config.get("include_general", True))
+        self.general.mode = ThresholdMode.fromConfig(config, "threshold", "threshold_mode", self.DEFAULT_GENERAL_THRESH)
 
-        self.includeGeneral = bool(config.get("include_general", True))
-        self.generalThresholdMode = ThresholdMode.fromConfig(config, "threshold", "threshold_mode", self.DEFAULT_GENERAL_THRESH)
+        self.character.include = bool(config.get("include_characters", True))
+        self.character.onlyMax = bool(config.get("character_only_max", True))
+        self.character.mode = ThresholdMode.fromConfig(config, "character_threshold", "character_threshold_mode", self.DEFAULT_CHAR_THRESH)
 
-        self.includeCharacters = bool(config.get("include_characters", True))
-        self.characterOnlyMax = bool(config.get("character_only_max", True))
-        self.characterThresholdMode = ThresholdMode.fromConfig(config, "character_threshold", "character_threshold_mode", self.DEFAULT_CHAR_THRESH)
+        self.ratings.include = bool(config.get("include_ratings", False))
 
 
     def _loadImage(self, imgFile: ImageFile) -> np.ndarray:
@@ -81,6 +64,7 @@ class WDTag(TagBackend):
         return self.loadVideoSquare(imgFile, self.modelTargetSize)
 
 
+    @override
     def tag(self, imgFile: ImageFile) -> str:
         preds: np.ndarray = None
 
@@ -102,65 +86,30 @@ class WDTag(TagBackend):
     def predsToTags(self, preds: np.ndarray) -> tuple[str, ...]:
         labels: list[tuple[str, float]] = list(zip(self.tagNames, preds.tolist()))
 
-        # First 4 labels are actually ratings: pick one with argmax
-        if self.includeRatings:
-            maxRating = max(self.nameScores(labels, self.indexes.rating), key=self.scoreKey)
-            rating = "rating " + maxRating[0]
-        else:
-            rating = ""
+        # Rating: Only max, no threshold
+        if rating := self.ratings.getPredictedTags(labels):
+            rating = "rating " + rating
 
-        # Then we have general tags: pick any where prediction confidence > threshold
-        if self.includeGeneral:
-            generalTags = self.processPreds(labels, self.indexes.general, self.generalThresholdMode)
-        else:
-            generalTags = ""
-
-        # Everything else is characters: pick any where prediction confidence > threshold
-        if self.includeCharacters:
-            if self.characterOnlyMax:
-                maxCharacter = max(self.nameScores(labels, self.indexes.character), key=self.scoreKey)
-                characterTags = maxCharacter[0] if maxCharacter[1] > self.characterThresholdMode.threshold else ""
-            else:
-                characterTags = self.processPreds(labels, self.indexes.character, self.characterThresholdMode, self.MIN_CHAR_THRESH)
-        else:
-            characterTags = ""
+        generalTags = self.general.getPredictedTags(labels)
+        characterTags = self.character.getPredictedTags(labels)
 
         return rating, characterTags, generalTags
 
 
-    @classmethod
-    def processPreds(cls, labels: list[tuple[str, float]], indexes: list[int], thresholdMode: ThresholdMode, minThreshold=TagBackend.MIN_THRESH) -> str:
-        threshold = thresholdMode.threshold
-        if thresholdMode.adaptive:
-            probs = np.fromiter((x[1] for x in cls.nameScores(labels, indexes)), dtype=float, count=len(indexes))
-            threshold = cls.calcAdaptiveThreshold(probs, threshold, thresholdMode.strict)
-            threshold = max(threshold, minThreshold)
-
-        sortedNames = sorted(
-            (x for x in cls.nameScores(labels, indexes) if x[1] > threshold),
-            key=cls.scoreKey,
-            reverse=True,
-        )
-        return cls.SEP.join(x[0] for x in sortedNames)
-
-
-    @staticmethod
-    def nameScores(labels: list[tuple[str, float]], indexes: list[int]):
-        return (labels[i] for i in indexes)
-
-    @staticmethod
-    def scoreKey(x: tuple):
-        return x[1]
-
-
 
 class SelectedTagsLoader(ColumnNameCsvLoader):
+    class CategoryIndexes:
+        def __init__(self):
+            self.general: list[int]   = []
+            self.character: list[int] = []
+            self.rating: list[int]    = []
+
     def __init__(self):
         super().__init__()
         self.setColumnNames("name", "category")
 
         self.tagNames = list[str]()
-        self.indexes = CategoryIndexes()
+        self.indexes = self.CategoryIndexes()
 
     def processRow(self, rowIndex: int, values: list[str]):
         name, category = values

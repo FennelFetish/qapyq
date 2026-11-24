@@ -1,10 +1,14 @@
 from __future__ import annotations
 import superqt, copy
+from typing_extensions import override
 from PySide6 import QtWidgets, QtGui
-from PySide6.QtCore import Qt, Slot, QSignalBlocker
+from PySide6.QtCore import Qt, Signal, Slot, QSignalBlocker
 from .model_settings import ModelSettingsWindow
 from .backend_config import BackendTypes, BackendDef, BackendsCaption, backendDefForName
 from config import Config
+
+
+LABEL_WIDTH = 124
 
 
 class InferenceSettingsWidget(superqt.QCollapsible):
@@ -14,27 +18,26 @@ class InferenceSettingsWidget(superqt.QCollapsible):
         super().__init__(InferenceSettingsWidget.TITLE)
         self.backends = backends
 
-        self.layout().setContentsMargins(6, 4, 6, 0)
+        self.layout().setContentsMargins(4, 4, 6, 0)
 
         winColor = QtWidgets.QApplication.palette().color(QtGui.QPalette.ColorRole.Base)
         self.setStyleSheet("QCollapsible{border: 2px groove " + winColor.name() + "; border-radius: 3px}")
 
-        layout = self._build()
-        layout.setContentsMargins(0, 0, 0, 6)
-
         widget = QtWidgets.QWidget()
-        widget.setLayout(layout)
+        widget.setLayout(self._build())
         self.addWidget(widget)
 
 
     def _build(self):
         layout = QtWidgets.QGridLayout()
+        layout.setContentsMargins(0, 0, 0, 6)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.setColumnMinimumWidth(0, Config.batchWinLegendWidth)
+        layout.setSpacing(1)
+        layout.setColumnMinimumWidth(0, LABEL_WIDTH)
         layout.setColumnMinimumWidth(2, 16)
-        layout.setColumnMinimumWidth(3, Config.batchWinLegendWidth)
+        layout.setColumnMinimumWidth(3, LABEL_WIDTH)
         layout.setColumnMinimumWidth(5, 16)
-        layout.setColumnMinimumWidth(6, Config.batchWinLegendWidth)
+        layout.setColumnMinimumWidth(6, LABEL_WIDTH)
         layout.setColumnStretch(0, 0)
         layout.setColumnStretch(1, 1)
         layout.setColumnStretch(2, 0)
@@ -105,9 +108,6 @@ class InferenceSettingsWidget(superqt.QCollapsible):
         layout.addWidget(QtWidgets.QLabel("Typical P:"), row, 6)
         layout.addWidget(self.typicalP, row, 7)
 
-        # row += 1
-        # layout.setRowMinimumHeight(row, spacerHeight)
-
         row += 1
         self.repeatPenalty = QtWidgets.QDoubleSpinBox()
         self.repeatPenalty.setRange(1.0, 3.0)
@@ -129,12 +129,17 @@ class InferenceSettingsWidget(superqt.QCollapsible):
         self.presencePenalty.setSingleStep(0.05)
         layout.addWidget(self.presencePenalty, row, 7)
 
+        for widget in (
+            self.tokensMax, self.fps, self.temperature, self.topK, self.minP, self.topP, self.typicalP,
+            self.repeatPenalty, self.freqPenalty, self.presencePenalty
+        ):
+            widget.setMaximumHeight(22)
+
+        row += 1
+        layout.setRowMinimumHeight(row, 4)
+
         row += 1
         self._buildButtons(layout, row)
-
-        self.btnLoadDefaults = QtWidgets.QPushButton("Reset to Defaults")
-        self.btnLoadDefaults.clicked.connect(self.setDefaultValues)
-        layout.addWidget(self.btnLoadDefaults, row, 6, 1, 2)
 
         return layout
 
@@ -142,7 +147,9 @@ class InferenceSettingsWidget(superqt.QCollapsible):
         return 0
 
     def _buildButtons(self, layout: QtWidgets.QGridLayout, row: int):
-        pass
+        btnLoadDefaults = QtWidgets.QPushButton("Reset to Defaults")
+        btnLoadDefaults.clicked.connect(self.setDefaultValues)
+        layout.addWidget(btnLoadDefaults, row, 6, 1, 2)
 
 
     def updateFields(self, backendDef: BackendDef | None):
@@ -220,7 +227,7 @@ class InferencePresetWidget(InferenceSettingsWidget):
 
         ModelSettingsWindow.signals.presetListUpdated.connect(self._onPresetListChanged)
 
-
+    @override
     def _buildFirstRow(self, layout: QtWidgets.QGridLayout) -> int:
         lblPreset = QtWidgets.QLabel("<a href='model_settings'>Preset</a>:")
         lblPreset.linkActivated.connect(self.showModelSettings)
@@ -228,24 +235,33 @@ class InferencePresetWidget(InferenceSettingsWidget):
 
         self.preset = QtWidgets.QComboBox()
         self.preset.currentTextChanged.connect(self._onPresetChanged)
-        layout.addWidget(self.preset, 0, 1)
+
+        self._menu = PresetMenu()
+        self._menu.save.connect(self.saveToConfig)
+        self._menu.load.connect(self.loadFromConfig)
+        self._menu.default.connect(self.setDefaultValues)
+
+        btnMenu = QtWidgets.QPushButton("☰")
+        btnMenu.setMenu(self._menu)
+        btnMenu.setFixedSize(36, 24)
+
+        hLayout = QtWidgets.QHBoxLayout()
+        hLayout.addWidget(self.preset, stretch=1)
+        hLayout.addWidget(btnMenu)
+
+        layout.addLayout(hLayout, 0, 1)
         return 3
 
+    @override
     def _buildButtons(self, layout: QtWidgets.QGridLayout, row: int):
-        self.btnSave = QtWidgets.QPushButton("Save to Preset")
-        self.btnSave.clicked.connect(self.saveToConfig)
-        layout.addWidget(self.btnSave, row, 0, 1, 2)
-
-        self.btnLoad = QtWidgets.QPushButton("Load from Preset")
-        self.btnLoad.clicked.connect(self.loadFromConfig)
-        layout.addWidget(self.btnLoad, row, 3, 1, 2)
+        pass
 
 
     def getSelectedPresetName(self) -> str:
         return self.preset.currentText()
 
-    @Slot(str)
-    def showModelSettings(self, link: str):
+    @Slot()
+    def showModelSettings(self):
         ModelSettingsWindow.openInstance(self, self.configAttr, self.preset.currentText())
 
     def updateTitle(self, name):
@@ -253,6 +269,7 @@ class InferencePresetWidget(InferenceSettingsWidget):
         if name:
             title += f": {name}"
         self.setText(title)
+
 
     def reloadPresetList(self, selectName: str = None):
         self.preset.clear()
@@ -271,13 +288,6 @@ class InferencePresetWidget(InferenceSettingsWidget):
 
         self.preset.setCurrentIndex(index)
 
-
-    @Slot(str)
-    def _onPresetChanged(self, name: str):
-        self.updateTitle(name)
-        self.loadFromConfig()
-        Config.inferSelectedPresets[self.configAttr] = name
-
     @Slot(str)
     def _onPresetListChanged(self, attr: str):
         if attr == self.configAttr:
@@ -285,6 +295,12 @@ class InferencePresetWidget(InferenceSettingsWidget):
             with QSignalBlocker(self.preset):
                 self.reloadPresetList(currentName)
             self.updateTitle( self.preset.currentText() )
+
+    @Slot(str)
+    def _onPresetChanged(self, name: str):
+        self.updateTitle(name)
+        self.loadFromConfig()
+        Config.inferSelectedPresets[self.configAttr] = name
 
 
     @Slot()
@@ -300,8 +316,8 @@ class InferencePresetWidget(InferenceSettingsWidget):
     @Slot()
     def saveToConfig(self):
         presets: dict = getattr(Config, self.configAttr)
-        preset: dict = presets.get(self.preset.currentText())
-        if preset != None:
+        preset: dict | None = presets.get(self.preset.currentText())
+        if preset is not None:
             preset[Config.INFER_PRESET_SAMPLECFG_KEY] = self.toDict()
 
 
@@ -348,3 +364,18 @@ class RemoteInferenceConfig:
             print(f"Using preset '{presetName}' for host '{hostName}'")
             return config
         return self.defaultConfig
+
+
+
+class PresetMenu(QtWidgets.QMenu):
+    def __init__(self):
+        super().__init__("Preset")
+
+        actSave = self.addAction("Save to Preset")
+        self.save = actSave.triggered
+
+        actLoad = self.addAction("Reload from Preset")
+        self.load = actLoad.triggered
+
+        actDefault = self.addAction("Reset to Defaults")
+        self.default = actDefault.triggered

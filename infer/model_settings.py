@@ -1,7 +1,7 @@
 import os.path
 from typing_extensions import override
 from PySide6 import QtWidgets
-from PySide6.QtCore import Qt, Slot, Signal, QObject, QSignalBlocker
+from PySide6.QtCore import Qt, Slot, Signal, QObject, QSignalBlocker, QTimer
 from config import Config
 from lib import qtlib
 
@@ -450,17 +450,29 @@ class TagModelSettings(BaseSettingsWidget):
         row += 1
         from .tag_settings import TagSettingsWidget
         self.tagSettings = TagSettingsWidget()
-        self.tagSettings.expand(animate=False)
         layout.addWidget(self.tagSettings, row, 0, 1, 7)
+
+        # Defer expansion - category rows in TagSettingsWidget don't exist yet
+        QTimer.singleShot(0, lambda: self.tagSettings.expand(animate=False))
+
+    @property
+    def backendNeedsTagList(self) -> bool:
+        """Whether tag names come from a separate CSV file instead of a model folder."""
+        backendDef: BackendDef = self.cboBackend.currentData()
+        return "csv_tags" in backendDef.features
 
     @Slot(int)
     def _onBackendChanged(self, index: int):
         super()._onBackendChanged(index)
 
-        enabled = (self.backendType == BackendTypes.ONNX)
-        self.tagSettings.setSupportsRatingAndChars(enabled)
-        for w in [self.lblTagListPath, self.txtTagListPath, self.btnChooseTagList]:
+        enabled = self.backendNeedsTagList
+        for w in (self.lblTagListPath, self.txtTagListPath, self.btnChooseTagList):
             w.setEnabled(enabled)
+
+        # Changing a tagging backend resets the sampling config (in contrast to all other settings tabs which keep them),
+        # because each backend has different default values. But don't reset after loading the initial preset.
+        if self.tagSettings.rebuildCategories(self.cboBackend.currentData()):
+            self.tagSettings.setDefaultValues()
 
     def _choosePath(self, target: QtWidgets.QLineEdit, altTarget: QtWidgets.QLineEdit | None = None, pathModeOverride=None):
         altTarget = self.txtTagListPath if target == self.txtPath else self.txtPath
@@ -472,13 +484,13 @@ class TagModelSettings(BaseSettingsWidget):
         self.txtTagListPath.setText(settings.get("csv_path", ""))
 
         sampleSettings = settings.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
+        self.tagSettings.rebuildCategories(self.cboBackend.currentData())
         self.tagSettings.fromDict(sampleSettings)
-        self.tagSettings.setSupportsRatingAndChars(self.backendType == BackendTypes.ONNX)
 
     def toDict(self) -> dict:
         settings = super().toDict()
 
-        if self.backendType == BackendTypes.ONNX:
+        if self.backendNeedsTagList:
             settings["csv_path"] = self.txtTagListPath.text()
 
         settings[Config.INFER_PRESET_SAMPLECFG_KEY] = self.tagSettings.toDict()

@@ -2,6 +2,8 @@ import os, torch
 import torch.amp.autocast_mode
 import torchvision.transforms.functional as functional
 import numpy as np
+from typing_extensions import override
+
 from host.imagecache import ImageFile
 from config import Config
 from infer.devmap import DevMap
@@ -20,19 +22,16 @@ class JoyTag(TagBackend):
 
         self.device, _ = DevMap.getTorchDeviceDtype()
 
-        modelDir = config.get("model_path")
+        modelDir: str = config["model_path"]
         self.model = VisionModel.load_model(modelDir).to(self.device).eval()
 
-        with open(os.path.join(modelDir, "top_tags.txt"), 'r') as f:
-            lines = (self.removeUnderscore(line.strip()) for line in f.readlines())
+        tagsPath = os.path.join(modelDir, "top_tags.txt")
+        with open(tagsPath, 'r') as file:
+            lines = (self.removeUnderscore(line.strip()) for line in file.readlines())
             self.topTags = [line for line in lines if line]
 
 
-    def __del__(self):
-        if hasattr(self, "model"):
-            del self.model
-
-
+    @override
     def setConfig(self, config: dict):
         config = config.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
         self.thresholdMode = ThresholdMode.fromConfig(config, "threshold", "threshold_mode", self.DEFAULT_THRESH)
@@ -50,6 +49,7 @@ class JoyTag(TagBackend):
         return batchTensor
 
 
+    @override
     def tag(self, imgFile: ImageFile):
         preds: torch.Tensor = None
 
@@ -82,13 +82,13 @@ class JoyTag(TagBackend):
 
 
     def predsToTags(self, tagPredictions: torch.Tensor) -> str:
-        threshold = self.thresholdMode.threshold
         if self.thresholdMode.adaptive:
             preds = tagPredictions.numpy()
-            threshold = self.calcAdaptiveThreshold(preds, threshold, self.thresholdMode.strict)
+            threshold = self.thresholdMode.calcAdaptiveThreshold(preds)
             threshold = max(threshold, self.MIN_THRESH)
         else:
             preds = tagPredictions
+            threshold = self.thresholdMode.threshold
 
         tagScores = sorted(
             ((tag, score) for tag, score in zip(self.topTags, preds) if score > threshold),
@@ -96,4 +96,4 @@ class JoyTag(TagBackend):
             reverse=True
         )
 
-        return ", ".join(x[0] for x in tagScores)
+        return self.SEP.join(x[0] for x in tagScores)
