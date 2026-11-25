@@ -78,7 +78,7 @@ class DropZone(QGraphicsItemGroup):
 class DropView(ZoomPanView):
     def __init__(self):
         super().__init__(None)
-        self.setScene(DropScene())
+        self.setScene(DropScene(self))
         self.setAcceptDrops(True)
         self._dropZones: list[DropZone] = []
 

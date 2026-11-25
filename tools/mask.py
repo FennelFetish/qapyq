@@ -168,9 +168,9 @@ class MaskTool(ViewTool):
         del self.layers[index]
         self.macro.addOperation(MacroOp.DeleteLayer, index=index)
 
-        allRemoved = False
+        allRemoveEdit = None
         if not self.layers:
-            allRemoved = True
+            allRemoveEdit = not self.maskItem.isNew
             self.layers.append( self.createMask() )
             self.macro.addOperation(MacroOp.AddLayer)
 
@@ -178,10 +178,12 @@ class MaskTool(ViewTool):
         self.setLayer(index)
         self._toolbar.setLayers(self.layers, index)
 
-        if allRemoved:
+        if allRemoveEdit is not None:
             filelist.removeData(currentFile, DataKeys.MaskLayers)
             filelist.removeData(currentFile, DataKeys.MaskIndex)
-            filelist.setData(currentFile, DataKeys.MaskState, DataKeys.IconStates.Changed)
+            if allRemoveEdit:
+                filelist.setData(currentFile, DataKeys.MaskState, DataKeys.IconStates.Changed)
+                self._toolbar.setEdited(True)
         else:
             self.setEdited()
 
@@ -416,6 +418,9 @@ class MaskTool(ViewTool):
 
 
 class HistoryEntry:
+    TITLE_NEW  = "New"
+    TITLE_LOAD = "Load"
+
     def __init__(self, title: str, mask: np.ndarray | None, macroItem: MacroOpItem | None = None):
         self.title = title
         self.compressed = False
@@ -440,14 +445,14 @@ class MaskItem(QtWidgets.QGraphicsRectItem):
     def new(name: str, image: QImage) -> 'MaskItem':
         maskItem = MaskItem(name)
         maskItem.setImage(image)
-        maskItem.history.append( HistoryEntry("New", None) )
+        maskItem.history.append( HistoryEntry(HistoryEntry.TITLE_NEW, None) )
         return maskItem
 
     @staticmethod
     def load(name: str, imgData: np.ndarray) -> 'MaskItem':
         maskItem = MaskItem(name)
         maskItem.fromNumpy(imgData)
-        maskItem.addHistory("Load", np.copy(imgData))
+        maskItem.addHistory(HistoryEntry.TITLE_LOAD, np.copy(imgData))
         return maskItem
 
 
@@ -458,6 +463,11 @@ class MaskItem(QtWidgets.QGraphicsRectItem):
     @property
     def size(self) -> tuple[int, int]:
         return (self.image.width(), self.image.height())
+
+    @property
+    def isNew(self) -> bool:
+        return len(self.history) == 1 and self.history[0].title == HistoryEntry.TITLE_NEW
+
 
     def paint(self, painter, option, widget=None):
         painter.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform, False)

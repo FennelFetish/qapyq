@@ -163,7 +163,6 @@ class CaptionContainer(QtWidgets.QWidget):
 
         col = 0
         self.btnMenu = QtWidgets.QPushButton("☰")
-        qtlib.setMonospace(self.btnMenu, 1.1)
         self.btnMenu.setFixedWidth(40)
         self.btnMenu.setMenu(self.captionMenu)
         layout.addWidget(self.btnMenu, 0, col)

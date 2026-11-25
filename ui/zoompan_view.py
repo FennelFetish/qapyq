@@ -16,7 +16,7 @@ class ZoomPanView(QGraphicsView):
         self.pan = QPointF(0, 0)
         self._eventState = None
 
-        self._guiScene = QGraphicsScene()
+        self._guiScene = QGraphicsScene(self)
 
         # Fixes dropped wheel events
         QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_CompressHighFrequencyEvents, False)

@@ -14,6 +14,9 @@ class GalleryView(QTableView):
     VIEW_MODE_GRID = "grid"
     VIEW_MODE_LIST = "list"
 
+    # If the item height of a selected thumbnail is visible by less than this factor, scroll to the item
+    AUTOSCROLL_VISIBLE_FACTOR = 0.5
+
     sortByImages = Signal(list)
 
     def __init__(self, tab: ImgTab, galleryCaption: GalleryCaption, initialItemWidth: int):
@@ -194,7 +197,7 @@ class GalleryView(QTableView):
         if index.isValid():
             itemRect = self.visualRect(index)
             visibleRect = itemRect.intersected(self.rect())
-            return visibleRect.height() > 0.75 * itemRect.height()
+            return visibleRect.height() > self.AUTOSCROLL_VISIBLE_FACTOR * itemRect.height()
 
         return False
 

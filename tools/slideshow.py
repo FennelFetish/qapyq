@@ -89,19 +89,19 @@ class SlideshowTool(ViewTool):
         self._fade = Config.slideshowFade
 
 
-    @Slot()
+    @Slot("double")
     def setInterval(self, seconds: float):
         ms = int(seconds*1000)
         self._playTimer.setInterval(ms)
         Config.slideshowInterval = seconds
 
-    @Slot()
+    @Slot(bool)
     def setShuffle(self, shuffle: bool):
         self._shuffle = shuffle
         Config.slideshowShuffle = shuffle
         self.resetHistory()
 
-    @Slot()
+    @Slot(bool)
     def setFade(self, fade: bool):
         self._fade = fade
         Config.slideshowFade = fade
@@ -509,6 +509,7 @@ class FadeImgItem(ImgItem):
         self.setOpacity(1.0)
         self.timer.start()
 
+    @Slot()
     def anim(self):
         opacity = self.opacity() - 0.12
         if opacity <= 0.0:
