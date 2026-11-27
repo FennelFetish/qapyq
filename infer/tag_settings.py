@@ -1,11 +1,12 @@
 from __future__ import annotations
-import copy, math, superqt
+import copy, math, os, superqt
 from typing import Iterable
 from typing_extensions import override
 from PySide6 import QtWidgets, QtGui
 from PySide6.QtCore import Qt, Slot
 
 from config import Config
+from caption.caption_preset import CaptionPreset, CaptionPresetGroupThreshold
 from .backend_config import TagBackendDef, TagCategoryDef, BackendsTag, backendDefForName
 from .model_settings import ModelSettingsWindow
 from .inference_settings import PresetMenu, LABEL_WIDTH
@@ -58,7 +59,11 @@ class TagSettingsWidget(superqt.QCollapsible):
         # and display categories in 2 columns to save vertical space.
         row = 0
         if firstRow := self._buildFirstRow():
-            layout.addLayout(firstRow, row, 0)
+            if firstRow[0]:
+                layout.addLayout(firstRow[0], row, 0)
+            if firstRow[1]:
+                layout.addLayout(firstRow[1], row, 2)
+
             row += 1
 
         self._categoriesLeft  = QtWidgets.QVBoxLayout()
@@ -70,19 +75,22 @@ class TagSettingsWidget(superqt.QCollapsible):
         layout.addLayout(self._categoriesRight, row, 2)
 
         # In ModelSettingsWindow, show button at the bottom
-        if lastWidget := self._buildLastRow():
+        if lastRow := self._buildLastRow():
             row += 1
-            layout.addWidget(lastWidget, row, 0)
+            layout.addLayout(lastRow, row, 0)
 
         return layout
 
-    def _buildFirstRow(self) -> QtWidgets.QLayout | None:
-        return None
+    def _buildFirstRow(self) -> tuple[QtWidgets.QLayout | None, QtWidgets.QLayout | None]:
+        return None, None
 
-    def _buildLastRow(self) -> QtWidgets.QWidget | None:
+    def _buildLastRow(self) -> QtWidgets.QLayout | None:
         btnLoadDefaults = QtWidgets.QPushButton("Reset to Defaults")
         btnLoadDefaults.clicked.connect(self.setDefaultValues)
-        return btnLoadDefaults
+
+        layout = QtWidgets.QHBoxLayout()
+        layout.addWidget(btnLoadDefaults)
+        return layout
 
 
     def rebuildCategories(self, backendDef: TagBackendDef | None) -> bool:
@@ -141,9 +149,9 @@ class TagSettingsWidget(superqt.QCollapsible):
             row.include = bool(settings.get(keyInclude, cat.name in DEFAULT_INCLUDE))
 
             if row.hasThreshold:
-                row.threshold = float(settings.get(f"{keyPrefix}threshold", cat.threshold))
-                row.threshMode = settings.get(f"{keyPrefix}threshold_mode", DEFAULT_THRESHOLD_MODE)
-                row.onlyMax = settings.get(f"{keyPrefix}only_max", cat.onlyMax)
+                row.threshold  = float(settings.get(f"{keyPrefix}threshold", cat.threshold))
+                row.threshMode = str(settings.get(f"{keyPrefix}threshold_mode", DEFAULT_THRESHOLD_MODE))
+                row.onlyMax    = bool(settings.get(f"{keyPrefix}only_max", cat.onlyMax))
 
     def toDict(self) -> dict:
         settings = {}
@@ -171,13 +179,14 @@ class TagPresetWidget(TagSettingsWidget):
         super().__init__()
         self.configAttr="inferTagPresets"
 
-        selectedPreset = Config.inferSelectedPresets.get(self.configAttr)
+        selectedPreset: str | None = Config.inferSelectedPresets.get(self.configAttr)
         self.reloadPresetList(selectedPreset)
 
         ModelSettingsWindow.signals.presetListUpdated.connect(self._onPresetListChanged)
+        ModelSettingsWindow.signals.presetUpdated.connect(self._onPresetUpdated)
 
     @override
-    def _buildFirstRow(self) -> QtWidgets.QLayout:
+    def _buildFirstRow(self) -> tuple[QtWidgets.QLayout | None, QtWidgets.QLayout | None]:
         layout = QtWidgets.QHBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(1)
@@ -198,10 +207,14 @@ class TagPresetWidget(TagSettingsWidget):
         btnMenu.setFixedSize(36, 24)
         layout.addWidget(btnMenu)
 
-        return layout
+        self.lblCaptionPresetFile = QtWidgets.QLabel("")
+
+        layoutRight = QtWidgets.QHBoxLayout()
+        layoutRight.addWidget(self.lblCaptionPresetFile)
+        return layout, layoutRight
 
     @override
-    def _buildLastRow(self) -> QtWidgets.QWidget | None:
+    def _buildLastRow(self) -> QtWidgets.QLayout | None:
         return None
 
     @override
@@ -224,22 +237,39 @@ class TagPresetWidget(TagSettingsWidget):
 
         return rows
 
-
-    def getSelectedPresetName(self) -> str:
-        return self.preset.currentText()
-
     @Slot()
     def showModelSettings(self):
         ModelSettingsWindow.openInstance(self, self.configAttr, self.preset.currentText())
 
-    def updateTitle(self, name):
+
+    def getSelectedPresetName(self) -> str:
+        return self.preset.currentText()
+
+    def getSelectedPreset(self) -> dict | None:
+        presets: dict = getattr(Config, self.configAttr)
+        return presets.get(self.preset.currentText())
+
+
+    def _updateTitle(self, name: str):
         title = self.TITLE
         if name:
             title += f": {name}"
         self.setText(title)
 
+    def _updateCaptionPreset(self) -> str:
+        preset = self.getSelectedPreset() or {}
+        if presetPath := preset.get("caption_preset_path", ""):
+            presetFile = os.path.split(presetPath)[1]
+            text = f"Tag generation overrides from preset: {presetFile}"
+        else:
+            text = ""
 
-    def reloadPresetList(self, selectName: str = None):
+        self.lblCaptionPresetFile.setText(text)
+        self.lblCaptionPresetFile.setToolTip(presetPath)
+        return presetPath
+
+
+    def reloadPresetList(self, selectName: str | None = None):
         self.preset.clear()
 
         presets: dict = getattr(Config, self.configAttr)
@@ -248,16 +278,15 @@ class TagPresetWidget(TagSettingsWidget):
 
         if selectName:
             index = self.preset.findText(selectName)
+            self.preset.setCurrentIndex(index)
         elif self.preset.count() > 0:
-            index = 0
+            self.preset.setCurrentIndex(0)
         else:
+            self.preset.setCurrentIndex(-1)
             self.setDefaultValues()
-            index = -1
 
-        self.preset.setCurrentIndex(index)
-
-    @Slot()
-    def _onPresetListChanged(self, attr):
+    @Slot(str)
+    def _onPresetListChanged(self, attr: str):
         if attr != self.configAttr:
             return
 
@@ -272,21 +301,25 @@ class TagPresetWidget(TagSettingsWidget):
         finally:
             self.preset.blockSignals(False)
 
-        self.updateTitle(self.preset.currentText())
+        self._updateTitle(self.preset.currentText())
+        self._updateCaptionPreset()
 
-    @Slot()
-    def _onPresetChanged(self, name):
-        self.updateTitle(name)
+    @Slot(str)
+    def _onPresetUpdated(self, attr: str):
+        if attr == self.configAttr:
+            self._updateCaptionPreset()
+
+    @Slot(str)
+    def _onPresetChanged(self, name: str):
+        self._updateTitle(name)
         self.loadFromConfig()
         Config.inferSelectedPresets[self.configAttr] = name
 
 
     @Slot()
     def loadFromConfig(self):
-        empty: dict    = {}
-        presets: dict  = getattr(Config, self.configAttr, empty)
-        preset: dict   = presets.get(self.preset.currentText(), empty)
-        settings: dict = preset.get(Config.INFER_PRESET_SAMPLECFG_KEY, empty)
+        preset = self.getSelectedPreset() or {}
+        settings: dict = preset.get(Config.INFER_PRESET_SAMPLECFG_KEY) or {}
 
         backendDef = backendDefForName(BackendsTag, preset.get("backend", ""))
         self.rebuildCategories(backendDef)
@@ -294,50 +327,91 @@ class TagPresetWidget(TagSettingsWidget):
 
     @Slot()
     def saveToConfig(self):
-        presets: dict = getattr(Config, self.configAttr)
-        preset: dict | None = presets.get(self.preset.currentText())
+        preset = self.getSelectedPreset()
         if preset is not None:
             preset[Config.INFER_PRESET_SAMPLECFG_KEY] = self.toDict()
 
+    @override
+    def fromDict(self, settings: dict):
+        super().fromDict(settings)
+        self._updateCaptionPreset()
 
-    def getInferenceConfig(self):
-        presets: dict = getattr(Config, self.configAttr)
-        preset: dict = presets.get(self.preset.currentText(), {})
+
+    def getInferenceConfig(self) -> dict:
+        """Returns `{'exception': Exception}` on error. Caller must check and re-raise."""
+
+        preset = self.getSelectedPreset() or {}
         preset = copy.deepcopy(preset)
-        preset[Config.INFER_PRESET_SAMPLECFG_KEY] = self.toDict()
+
+        sampleCfg = self.toDict()
+        preset[Config.INFER_PRESET_SAMPLECFG_KEY] = sampleCfg
+
+        try:
+            sampleCfg["group_thresholds"] = self._getTagGroupThresholds(preset)
+        except Exception as ex:
+            return {"exception": ex}
+
         return preset
+
+    def _getTagGroupThresholds(self, config: dict) -> list[dict]:
+        presetPath = config.get("caption_preset_path")
+        if not presetPath:
+            return []
+
+        try:
+            preset = CaptionPreset()
+            preset.loadFrom(presetPath)
+        except FileNotFoundError:
+            raise FileNotFoundError(f"Caption preset not found: {presetPath!r}") from None
+
+        from caption.caption_wildcard import expandWildcards
+
+        thresholds = []
+        for group in preset.groups:
+            thresh = group.threshold
+            if not (thresh.enabled and group.captions):
+                continue
+
+            data = thresh.toDict()
+            data["tags"] = [
+                tag
+                for origTag in group.captions
+                for tag in expandWildcards(origTag, preset.wildcards)
+            ]
+            thresholds.append(data)
+
+        return thresholds
 
 
 
 class CategoryRow(QtWidgets.QHBoxLayout):
     def __init__(self, category: TagCategoryDef, required: bool = False, expandSize: bool = False):
         super().__init__()
+        self.setContentsMargins(0, 0, 0, 0)
         self.setSpacing(4)
 
         self.category = category
-        self.required = required
-        self.hasThreshold = category.threshold is not None
-        self.hasOnlyMax = category.onlyMax
-
         name = category.name.title() if category.name else "General Tags"
 
+        w = LABEL_WIDTH - 1
         if required:
             self.chkInclude = None
             lblName = QtWidgets.QLabel(name)
-            lblName.setMinimumWidth(LABEL_WIDTH)
+            lblName.setMinimumWidth(w)
             self.addWidget(lblName)
         else:
             self.chkInclude = QtWidgets.QCheckBox(name)
             self.chkInclude.setMaximumHeight(22)
-            self.chkInclude.setMinimumWidth(LABEL_WIDTH)
+            self.chkInclude.setMinimumWidth(w)
             self.chkInclude.setChecked(category.name in DEFAULT_INCLUDE)
             self.addWidget(self.chkInclude)
 
         lblThreshold = QtWidgets.QLabel("Threshold:")
         self.spinThreshold = QtWidgets.QDoubleSpinBox()
         self.spinThreshold.setMaximumHeight(22)
+        self.spinThreshold.setDecimals(3)
         self.spinThreshold.setRange(0.01, 1.0)
-        self.spinThreshold.setSingleStep(0.05)
+        self.spinThreshold.setSingleStep(0.01)
 
         self.cboThresholdMode = QtWidgets.QComboBox()
         self.cboThresholdMode.setMaximumHeight(22)
@@ -362,13 +436,22 @@ class CategoryRow(QtWidgets.QHBoxLayout):
 
         self.addStretch(1)
 
-    @Slot()
-    def _onOnlyMaxToggled(self):
-        if self.chkOnlyMax.isChecked():
+    @Slot(bool)
+    def _onOnlyMaxToggled(self, checked: bool):
+        if checked:
             self.cboThresholdMode.setCurrentIndex(0)
             self.cboThresholdMode.setEnabled(False)
         else:
             self.cboThresholdMode.setEnabled(True)
+
+
+    @property
+    def hasThreshold(self) -> bool:
+        return self.category.threshold is not None
+
+    @property
+    def hasOnlyMax(self) -> bool:
+        return self.category.onlyMax
 
 
     @property
@@ -386,7 +469,8 @@ class CategoryRow(QtWidgets.QHBoxLayout):
 
     @threshold.setter
     def threshold(self, value: float):
-        self.spinThreshold.setValue(value)
+        if self.hasThreshold:
+            self.spinThreshold.setValue(value)
 
     @property
     def threshMode(self) -> str:
@@ -394,8 +478,9 @@ class CategoryRow(QtWidgets.QHBoxLayout):
 
     @threshMode.setter
     def threshMode(self, mode: str):
-        index = max(self.cboThresholdMode.findData(mode), 0)
-        self.cboThresholdMode.setCurrentIndex(index)
+        if self.hasThreshold:
+            index = max(self.cboThresholdMode.findData(mode), 0)
+            self.cboThresholdMode.setCurrentIndex(index)
 
     @property
     def onlyMax(self) -> bool:
@@ -403,7 +488,21 @@ class CategoryRow(QtWidgets.QHBoxLayout):
 
     @onlyMax.setter
     def onlyMax(self, checked: bool):
-        self.chkOnlyMax.setChecked(checked)
+        if self.hasOnlyMax:
+            self.chkOnlyMax.setChecked(checked)
+
+
+    def fromPreset(self, preset: CaptionPresetGroupThreshold):
+        self.include    = preset.enabled
+        self.threshold  = preset.threshold
+        self.threshMode = preset.thresholdMode
+        self.onlyMax    = preset.onlyMax
+
+    def toPreset(self, preset: CaptionPresetGroupThreshold):
+        preset.enabled          = self.include
+        preset.threshold        = self.threshold
+        preset.thresholdMode    = self.threshMode
+        preset.onlyMax          = self.onlyMax
 
 
 

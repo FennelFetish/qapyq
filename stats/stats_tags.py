@@ -545,7 +545,7 @@ class TagTableView(StatsTableView):
         tags.append(currentTag)
 
         preset = CaptionPreset()
-        preset.addGroup("Group", "#000", MutualExclusivity.Priority, False, tags)
+        preset.addGroup("Group", "#000", MutualExclusivity.Priority, False, tags, None)
         applyBatchRulesPreset(self.tab, self, preset, self.tagStats.captionSrc, BatchRules.Tab.Groups)
 
 

@@ -1,10 +1,12 @@
 from __future__ import annotations
 from abc import ABC, abstractmethod
-from typing import Iterable, NamedTuple, TypeVar
+from collections import Counter
+from typing import Iterable, Iterator, NamedTuple, Sequence, TypeVar
 import cv2 as cv
 import numpy as np
 from host.imagecache import ImageFile
 from lib import videorw
+from caption.caption_preset import CaptionPresetGroupThreshold
 
 
 # TODO: Mode in which tags below a threshold are only added if they are a superset of tags above the threshold,
@@ -37,42 +39,98 @@ class ThresholdMode(NamedTuple):
         print(f"WARNING: Unrecognized threshold mode for tagging: '{thresholdMode}'")
         return ThresholdMode(threshold, False)
 
+    def __str__(self) -> str:
+        threshStr = f"{self.threshold:.3f}"
+        if self.adaptive:
+            threshStr += " adaptive strict" if self.strict else " adaptive lax"
+        return f"Threshold[{threshStr}]"
+
+
+class ThresholdContext:
+    """Adaptive thresholds are global and computed across all probabilities, once per sample and cached.
+    With user-definable categories (tag generation overrides), each additional category would put holes into the original category
+    and thus possibly change the thresholds for other categories. Global adaptive thresholds are unaffected by category-splits.
+    """
+
+    def __init__(self, labels: np.ndarray, probs: np.ndarray):
+        self.labels = labels
+        self.probs = probs
+        self.dtype = probs.dtype.type
+
+        self._sortedProbs: np.ndarray | None = None
+        self._diffs: np.ndarray = None
+
+        self._pos: int = 0
+        self._clusters: list[tuple[np.floating, np.floating, np.floating]] = []
+
+    def getGroupTags(self, categories: Iterable[TagCategory]) -> str:
+        selections: list[np.ndarray] = []
+
+        for cat in categories:
+            if not cat.include:
+                continue
+
+            catProbs = cat.probs(self.probs)
+            threshold: np.floating = self.dtype(cat.mode.threshold)
+
+            if cat.onlyMax:
+                index = catProbs.argmax()
+                if catProbs[index] > threshold:
+                    selections.append(cat.indexes[index:index+1])  # Keep dims
+
+            else:
+                if cat.mode.adaptive:
+                    threshold = self.calcAdaptiveThreshold(threshold, cat.mode.strict)
+                    threshold = max(threshold, self.dtype(cat.minThreshold))
+
+                selections.append(cat.indexes[catProbs > threshold])
+
+        if not selections:
+            return ""
+
+        select = np.concatenate(selections)
+        order  = np.argsort(-self.probs[select], kind="stable")
+        tags   = self.labels[select[order]].tolist()
+        return SEP.join(tags)
 
     # Repeat mcut with the probs after the largest gap and include clusters with:
     # - Strict: All scores >= threshold.
     # - Lax:    Highest score >= threshold.
     # When threshold is 1.0, this will act like the original mcut and always return the first cluster.
-    def calcAdaptiveThreshold(self, probs: np.ndarray) -> float:
-        lastThresh = float("inf")
-        for clusterHi, clusterLo, nextHi in self._getProbsClusters(probs):
-            if (clusterHi < self.threshold) or (self.strict and clusterLo < self.threshold):
-                # Always include first cluster
-                if lastThresh > 1.0:
-                    lastThresh = float(clusterLo + nextHi) / 2
-                break
+    def calcAdaptiveThreshold(self, threshold: np.floating, strict: bool) -> np.floating:
+        prevCut = None
+        for hi, lo, cut in self._getProbsClusters():
+            if (hi < threshold) or (strict and lo < threshold):
+                return cut if prevCut is None else prevCut  # Always include first cluster
+            if lo < threshold:
+                return cut
 
-            lastThresh = float(clusterLo + nextHi) / 2
-            if clusterLo < self.threshold:
-                break
+            prevCut = cut
 
-        #print(f"> Adaptive Threshold: {lastThresh}")
-        return lastThresh
+        return self.dtype(0.0)
 
-    @staticmethod
-    def _getProbsClusters(probs: np.ndarray):
-        sortedProbs = probs[probs.argsort()[::-1]]  # n
-        difs = sortedProbs[:-1] - sortedProbs[1:]   # n-1
-        count = len(sortedProbs)
+    def _getProbsClusters(self) -> Iterator[tuple[np.floating, np.floating, np.floating]]:
+        sortedProbs = self._sortedProbs
+        if sortedProbs is None:
+            sortedProbs = np.sort(self.probs)[::-1]           # n    view
+            self._diffs = sortedProbs[:-1] - sortedProbs[1:]  # n-1  contiguous
+            self._sortedProbs = sortedProbs
+        else:
+            yield from self._clusters
 
-        idx = 0
-        while idx < count:
-            i = int(difs.argmax())
+        diffs = self._diffs
+        while self._pos < diffs.size:
+            lastPos = self._pos
+            self._pos += int(diffs[lastPos:].argmax()) + 1  # argmax per iteration takes 1µs and is faster than global argsort or argpartition
+            #print(f"gen cluster: {lastPos} - {self._pos-1}")
 
-            #print(f"prob cluster[{idx}-{idx+i}]: {sortedProbs[idx]} - {sortedProbs[idx+i]}")
-            yield sortedProbs[idx], sortedProbs[idx+i], sortedProbs[idx+i+1]
+            hi  = sortedProbs[lastPos]
+            lo  = sortedProbs[self._pos - 1]
+            cut = (lo + sortedProbs[self._pos]) / 2
 
-            idx += i + 1
-            difs = difs[i+1:]
+            cluster = (hi, lo, cut)
+            self._clusters.append(cluster)
+            yield cluster  # Yield after updating self._pos and self._clusters because generator might abort
 
     # Unused, original implementation for reference
     @staticmethod
@@ -94,48 +152,131 @@ class ThresholdMode(NamedTuple):
 class TagCategory:
     "minThreshold is only used in adaptive mode"
 
-    def __init__(self, indexes: list[int], minThreshold: float):
-        self.indexes: list[int]     = indexes
+    __slots__ = ("indexes", "_select", "include", "onlyMax", "mode", "minThreshold")
+
+    def __init__(self, indexes: list[int], mode: ThresholdMode):
+        """Precondition: `indexes` are sorted"""
+        self.indexes: np.ndarray = np.asarray(indexes, dtype=np.intp)
+
+        try:
+            start = indexes[0]
+            end   = indexes[-1] + 1
+            contiguous = (end - start == len(indexes))
+            self._select = slice(start, end) if contiguous else self.indexes
+        except IndexError:
+            # Empty categories are not used (not part of CategoryBuilder.sortGroups)
+            self._select = slice(0, 0)
+
         self.include: bool          = False
         self.onlyMax: bool          = False
-        self.mode: ThresholdMode    = ThresholdMode(0.0, False)
-        self.minThreshold: float    = minThreshold
+        self.mode: ThresholdMode    = mode
+        self.minThreshold: float    = 0.01
 
-    def getPredictedTags(self, labelScores: list[tuple[str, float]]) -> str:
-        if not self.include:
-            return ""
+    def probs(self, probs: np.ndarray) -> np.ndarray:
+        return probs[self._select]
 
-        if self.onlyMax:
-            tag, score = max(self.nameScores(labelScores), key=self.scoreKey)
-            return tag if score > self.mode.threshold else ""
-        else:
-            return self.processPreds(labelScores)
 
-    def processPreds(self, labels: list[tuple[str, float]]) -> str:
-        """Join all tag names above the threshold, highest score first.
+    class Builder:
+        __slots__ = ("indexes", "include", "onlyMax", "mode")
 
-        Adaptive modes compute the threshold from the scores in `indexes` only.
-        """
-        if self.mode.adaptive:
-            probs = np.fromiter((x[1] for x in self.nameScores(labels)), dtype=float, count=len(self.indexes))
-            threshold = self.mode.calcAdaptiveThreshold(probs)
-            threshold = max(threshold, self.minThreshold)
-        else:
-            threshold = self.mode.threshold
+        def __init__(self, include: bool = False):
+            self.indexes: list[int]  = []
+            self.include: bool       = include
+            self.onlyMax: bool       = False
+            self.mode: ThresholdMode = ThresholdMode(0.0, False)
 
-        sortedNames = sorted(
-            (x for x in self.nameScores(labels) if x[1] > threshold),
-            key=self.scoreKey,
-            reverse=True,
-        )
-        return SEP.join(x[0] for x in sortedNames)
+        def build(self) -> TagCategory:
+            cat = TagCategory(self.indexes, self.mode)
+            cat.include = self.include
+            cat.onlyMax = self.onlyMax
+            return cat
 
-    def nameScores(self, labels: list[tuple[str, float]]) -> Iterable[tuple[str, float]]:
-        return (labels[i] for i in self.indexes)
 
-    @staticmethod
-    def scoreKey(x: tuple[str, float]) -> float:
-        return x[1]
+
+class CategoryBuilder:
+    def __init__(self, categories: Sequence[str], categoryOrder: Sequence[str], tagNames: Sequence[str], tagCategories: Sequence[int]):
+        self.categories: tuple[str, ...]    = tuple(categories)
+        self.tagCategories: tuple[int, ...] = tuple(tagCategories)
+        self.tagNames: np.ndarray           = np.asarray(tagNames, dtype=object)
+
+        self._tagIndices: dict[str, int]    = {tag: i for i, tag in enumerate(tagNames)}
+        self._categoryOrder: list[int]      = [categories.index(name) for name in categoryOrder]
+
+        self.origCategories: dict[str, TagCategory] = {}
+        self.sortGroups: list[list[TagCategory]]    = []
+
+        self._customThresholds: list[dict] | None = None
+
+    def __getitem__(self, categoryName: str) -> TagCategory:
+        return self.origCategories[categoryName]
+
+    def update(self, customThresholds: list[dict]):
+        # Initially set to sentinel 'None' so it always rebuilds on first update
+        if self._customThresholds == customThresholds:
+            return
+
+        if self._customThresholds is not None:
+            mode = "Rebuilding" if customThresholds else "Clearing"
+            print(f"{mode} tag generation overrides")
+
+        self._rebuild(customThresholds)
+        self._customThresholds = customThresholds
+
+    def _rebuild(self, customThresholds: list[dict]):
+        categoriesFlat = [TagCategory.Builder() for _ in self.categories]
+        tagCategories  = list(self.tagCategories)
+
+        # Build custom group categories
+        for group in customThresholds:
+            groupTags: list[str] = group["tags"]
+            if not (groupTags and group.get("enabled")):
+                continue
+
+            knownTags: set[str] = self._tagIndices.keys() & groupTags
+            if len(knownTags) < len(groupTags):
+                unknownTags = ", ".join(sorted(set(groupTags) - knownTags))
+                print(f"Warning: Tagging model does not know group tags, ignoring: {unknownTags}")
+
+                if not knownTags:
+                    continue
+
+            cat = TagCategory.Builder(True)
+            cat.onlyMax = bool(group.get("only_max", CaptionPresetGroupThreshold.DEFAULT_ONLY_MAX))
+            cat.mode = ThresholdMode.fromConfig(group, "threshold", "threshold_mode", CaptionPresetGroupThreshold.DEFAULT_THRESHOLD)
+
+            groupCatIndex = len(categoriesFlat)
+            categoriesFlat.append(cat)
+
+            for tag in knownTags:
+                tagCategories[self._tagIndices[tag]] = groupCatIndex
+
+        # Build category index lists, sorted. Each tag is assigned to exactly one category, so it can't generate twice.
+        for i, cat in enumerate(tagCategories):
+            categoriesFlat[cat].indexes.append(i)
+
+        # Build sortGroups: Tags of custom categories are sorted together with the original category.
+        # Filter empty categories: If a tag is defined in multiple groups, last category gets the tag. The others may be empty in this case.
+        origCategories = {name: cat.build() for cat, name in zip(categoriesFlat, self.categories, strict=False)}
+        sortGroups = [[cat] if cat.indexes.size else [] for cat in origCategories.values()]
+
+        for cat in categoriesFlat[len(self.categories):]:  # Only custom categories
+            if not cat.indexes:
+                continue
+
+            # Assign tag group to original category for sorting
+            catCounts = Counter(self.tagCategories[i] for i in cat.indexes)
+            origCatIndex = catCounts.most_common(1)[0][0]
+            sortGroups[origCatIndex].append(cat.build())
+
+            # Log
+            catStr = self.categories[origCatIndex]
+            maxStr = " (only max)" if cat.onlyMax else ""
+            tagStr = ", ".join(sorted(self.tagNames[cat.indexes]))
+            print(f"Tag generation override with {cat.mode}{maxStr}, sorting into category {catStr!r}:\n  {tagStr}")
+
+        # Sort groups into concatenation order, filter empty
+        self.sortGroups = [group for i in self._categoryOrder if (group := sortGroups[i])]
+        self.origCategories = origCategories
 
 
 
@@ -229,7 +370,7 @@ class TagBackend(ABC):
         return batches
 
     @classmethod
-    def getVideoBatches(cls, frames: list[T]) -> Iterable[list[T]]:
+    def getVideoBatches(cls, frames: list[T]) -> Iterator[list[T]]:
         numFrames  = len(frames)
         numBatches = np.ceil(numFrames / cls.VIDEO_BATCH_SIZE)
         batchSize  = int(np.ceil(numFrames / numBatches))

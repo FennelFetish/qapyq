@@ -6,7 +6,7 @@ from typing_extensions import override
 from config import Config
 from host.imagecache import ImageFile
 from infer.devmap import DevMap
-from .tag import TagBackend, TagCategory, ThresholdMode
+from .tag import CategoryBuilder, TagBackend, ThresholdContext, ThresholdMode
 
 
 class PixAiTagV1(TagBackend):
@@ -24,6 +24,13 @@ class PixAiTagV1(TagBackend):
 
     CATEGORY_ORDER = ("rating", "character", "copyright", "general", "style", "meta")
 
+    RENAMES = {
+        "rating:g": "rating general",
+        "rating:s": "rating sensitive",
+        "rating:q": "rating questionable",
+        "rating:e": "rating explicit"
+    }
+
 
     def __init__(self, config: dict):
         super().__init__()
@@ -38,37 +45,37 @@ class PixAiTagV1(TagBackend):
 
         modelConfig = self.model.config
         self.imgInputSize = int(modelConfig.img_size)
-        self.tagNames = [self.removeUnderscore(name) for name in modelConfig.tags]
-        self.categories, self.defaultThresholds = self._loadCategories(modelConfig, len(self.tagNames))
+        self.defaultThresholds: dict[str, float] = modelConfig.category_best_threshold or {}
 
+        self.categories = self._loadCategories(modelConfig)
         self.setConfig(config)
 
-    @classmethod
-    def _loadCategories(cls, modelConfig, expectedCount: int):
+    def _loadCategories(self, modelConfig) -> CategoryBuilder:
         categorySizes: list[tuple[str, int]] = list(modelConfig.tags_split)
-        thresholds: dict[str, float] = modelConfig.category_best_threshold or {}
+        categories = [cat[0] for cat in categorySizes]
 
-        categories: dict[str, TagCategory] = {}
-        start = 0
-        for catName, count in categorySizes:
-            indexes = list(range(start, start + count))
-            start += count
+        tagNames: list[str] = []
+        for name in modelConfig.tags:
+            name = self.removeUnderscore(name)
+            name = self.RENAMES.get(name, name)
+            tagNames.append(name)
 
-            cat = TagCategory(indexes, cls.MIN_THRESH)
-            cat.include = False
-            cat.mode = ThresholdMode(thresholds.get(catName, cls.DEFAULT_CATEGORY_THRESH), False)
-            categories[catName] = cat
+        tagCategories: list[int] = []
+        for catIndex, (_, count) in enumerate(categorySizes):
+            tagCategories.extend(catIndex for _ in range(count))
 
-        if start != expectedCount:
-            raise ValueError(f"Failed to load tagging config: Tag category sizes ({start}) do not match the tag list ({expectedCount})")
+        if len(tagCategories) != len(tagNames):
+            raise ValueError(f"Failed to load tagging config: Tag category sizes do not match the tag list")
 
-        sortedCategories = {k: categories[k] for k in cls.CATEGORY_ORDER}
-        return sortedCategories, thresholds
+        return CategoryBuilder(categories, self.CATEGORY_ORDER, tagNames, tagCategories)
 
 
     @override
     def setConfig(self, config: dict):
         sample: dict = config.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
+
+        customThresholds = sample.get("group_thresholds", [])
+        self.categories.update(customThresholds)
 
         thresholds = self.defaultThresholds
         defaultTresh = self.DEFAULT_CATEGORY_THRESH
@@ -107,16 +114,15 @@ class PixAiTagV1(TagBackend):
 
         if imgFile.isVideo():
             for batch in self.loadVideoSquare(imgFile, self.imgInputSize, rgb=True, padColor=0):
-                predsBatch = self._predict(batch).mean(axis=0)
+                predsBatch = self._predict(batch).mean(0)
                 preds = predsBatch if preds is None else np.maximum(preds, predsBatch, out=preds)
         else:
             img = self.loadImageSquare(imgFile, self.imgInputSize, rgb=True, padColor=0, blendColor=255)
             preds = self._predict(img[None])[0]
 
-        labels: list[tuple[str, float]] = list(zip(self.tagNames, preds.tolist()))
-        return self.SEP.join(filter(None,
-            (cat.getPredictedTags(labels) for cat in self.categories.values())
-        ))
+        threshCtx = ThresholdContext(self.categories.tagNames, preds)
+        groups = [threshCtx.getGroupTags(group) for group in self.categories.sortGroups]
+        return self.SEP.join(filter(None, groups))
 
 
     @torch.inference_mode()
@@ -124,7 +130,8 @@ class PixAiTagV1(TagBackend):
         """Return per-tag sigmoid probabilities with shape (batch, numTags)."""
         batchTensor = self._prepareTensor(batchMat).to(self.device, dtype=self.dtype)
         logits: torch.Tensor = self.model(batchTensor)
-        return logits.float().sigmoid().cpu().numpy()
+        return logits.sigmoid().to("cpu", dtype=torch.float32).numpy()
+
 
     @staticmethod
     def _prepareTensor(batchMat: np.ndarray) -> torch.Tensor:

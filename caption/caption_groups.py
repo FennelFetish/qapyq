@@ -5,8 +5,10 @@ from PySide6 import QtWidgets, QtGui
 from PySide6.QtCore import QSignalBlocker, Qt, Slot, Signal
 from lib import colorlib, util, qtlib
 from ui.flow_layout import FlowLayout, ReorderWidget, ManualStartReorderWidget, ReorderDragHandle
+from infer.backend_config import TagCategoryDef
+from infer.tag_settings import CategoryRow
 from .caption_tab import CaptionTab
-from .caption_preset import CaptionPreset, MutualExclusivity
+from .caption_preset import CaptionPreset, CaptionPresetGroupThreshold, MutualExclusivity
 from .caption_wildcard import WildcardWindow, expandWildcards
 from .caption_highlight import MatcherNode
 
@@ -69,9 +71,10 @@ class CaptionGroups(CaptionTab):
 
     def _buildBarButtons(self):
         self.utilMenu = GroupUtilMenu(self)
+        self.utilMenu.showThresholdsToggled.connect(self._showGenerationThresholds)
 
         btnUtilMenu = QtWidgets.QPushButton("☰")
-        btnUtilMenu.setToolTip("Group Utilities")
+        btnUtilMenu.setToolTip("Group Options")
         btnUtilMenu.setFixedSize(36, 24)
         btnUtilMenu.setMenu(self.utilMenu)
 
@@ -120,6 +123,11 @@ class CaptionGroups(CaptionTab):
             self.wildcards = win.wildcards
             self.ctx.controlUpdated.emit()
 
+    @Slot(bool)
+    def _showGenerationThresholds(self, enabled: bool):
+        for group in self.groups:
+            group.showThreshold(enabled)
+
     def _getFilterTexts(self, group: CaptionControlGroup):
         yield group.name
 
@@ -137,6 +145,7 @@ class CaptionGroups(CaptionTab):
 
     def _createGroup(self):
         group = CaptionControlGroup(self, "Group")
+        group.showThreshold(self.utilMenu.showThresholds)
         group.color = colorlib.hsvToRgb(self._nextGroupHue, colorlib.GROUP_COLOR_S, colorlib.GROUP_COLOR_V)
         self._nextGroupHue += colorlib.HUE_OFFSET
         return group
@@ -196,7 +205,7 @@ class CaptionGroups(CaptionTab):
     def saveToPreset(self, preset: CaptionPreset):
         preset.wildcards = dict(self.wildcards)
         for group in self.groups:
-            preset.addGroup(group.name, group.color, group.exclusivity, group.combineTags, group.captions)
+            preset.addGroup(group.name, group.color, group.exclusivity, group.combineTags, group.captions, group.getThresholdPreset())
 
     def loadFromPreset(self, preset: CaptionPreset):
         self.wildcards = dict(preset.wildcards)
@@ -210,6 +219,7 @@ class CaptionGroups(CaptionTab):
                 groupWidget.exclusivity = group.exclusivity
                 groupWidget.combineTags = group.combineTags
                 groupWidget.addAllCaptions(group.captions)
+                groupWidget.setThresholdPreset(group.threshold)
 
             if preset.groups:
                 lastGroup = preset.groups[-1]
@@ -260,6 +270,8 @@ class CaptionGroups(CaptionTab):
 
 
 class CaptionControlGroup(QtWidgets.QWidget):
+    TAG_CATEGORY_DEF = TagCategoryDef("generation override", 0.02, True)
+
     def __init__(self, groups: CaptionGroups, name: str):
         super().__init__()
         self.groups = groups
@@ -276,6 +288,11 @@ class CaptionControlGroup(QtWidgets.QWidget):
         self.buttonWidget.orderChanged.connect(self._updateCombineWords)
         self.buttonWidget.receivedDrop.connect(self._addCaptionDrop)
 
+        self._threshold = CaptionPresetGroupThreshold()
+        self._threshCategory: GroupCategoryRow | None = None
+        self.thresholdWidget = QtWidgets.QWidget()
+        self.thresholdWidget.hide()
+
         separatorLine = QtWidgets.QFrame()
         separatorLine.setFrameStyle(QtWidgets.QFrame.Shape.HLine | QtWidgets.QFrame.Shadow.Sunken)
 
@@ -283,13 +300,14 @@ class CaptionControlGroup(QtWidgets.QWidget):
         layout.setContentsMargins(3, 5, 5, 0)
         layout.setSpacing(4)
 
-        layout.addWidget(ReorderDragHandle(self), 0, 0, 2, 1)
+        layout.addWidget(ReorderDragHandle(self), 0, 0, 3, 1)
         layout.setColumnMinimumWidth(0, 10)
         layout.addWidget(self.headerWidget, 0, 1)
-        layout.addWidget(self.buttonWidget, 1, 1)
+        layout.addWidget(self.thresholdWidget, 1, 1)
+        layout.addWidget(self.buttonWidget, 2, 1)
 
-        layout.setRowMinimumHeight(2, 3)
-        layout.addWidget(separatorLine, 3, 0, 1, 2)
+        layout.setRowMinimumHeight(3, 3)
+        layout.addWidget(separatorLine, 4, 0, 1, 2)
 
         self.setLayout(layout)
 
@@ -544,6 +562,32 @@ class CaptionControlGroup(QtWidgets.QWidget):
         self.groups.ctx.text.toggleCaption(caption, removeWords)
 
 
+    def showThreshold(self, show: bool):
+        if show and self._threshCategory is None:
+            self._threshCategory = GroupCategoryRow(self.TAG_CATEGORY_DEF)
+            self._threshCategory.fromPreset(self._threshold)
+            self.thresholdWidget.setLayout(self._threshCategory)
+
+        self.thresholdWidget.setVisible(show)
+
+    def setThresholdPreset(self, preset: CaptionPresetGroupThreshold):
+        self._threshold.fromDict(preset.toDict())
+        if self._threshCategory is not None:
+            self._threshCategory.fromPreset(self._threshold)
+
+    def getThresholdPreset(self) -> CaptionPresetGroupThreshold:
+        if self._threshCategory is not None:
+            self._threshCategory.toPreset(self._threshold)
+
+        preset = CaptionPresetGroupThreshold()
+        preset.fromDict(self._threshold.toDict())
+        return preset
+
+    @property
+    def thresholdEnabled(self) -> bool:
+        return self._threshCategory.include if self._threshCategory is not None else self._threshold.enabled
+
+
     def resizeEvent(self, event):
         self.buttonLayout.update()  # Weird: Needed for proper resize.
 
@@ -663,15 +707,27 @@ class GroupMenu(QtWidgets.QMenu):
 
 
 class GroupUtilMenu(QtWidgets.QMenu):
+    showThresholdsToggled = Signal(bool)
+
     def __init__(self, groups: CaptionGroups):
         super().__init__()
         self.groups = groups
+
+        self._actShowThresholds = self.addAction("Show Tag Generation Overrides")
+        self._actShowThresholds.setCheckable(True)
+        self._actShowThresholds.toggled.connect(self.showThresholdsToggled.emit)
+
+        self.addSeparator()
 
         actGenGroupColors = self.addAction("Generate Group Colors")
         actGenGroupColors.triggered.connect(groups.generateColors)
 
         actNormGroupColors = self.addAction("Reset Group Color Brightness")
         actNormGroupColors.triggered.connect(groups.normalizeColorBrightness)
+
+    @property
+    def showThresholds(self) -> bool:
+        return self._actShowThresholds.isChecked()
 
 
 class FilterMenu(QtWidgets.QMenu):
@@ -773,3 +829,23 @@ class ExclusivityComboBox(qtlib.NonScrollComboBox):
     def _onModeChanged(self, index: int):
         enabled = self.itemData(index) != MutualExclusivity.Disabled
         self.setFont(self._boldFont if enabled else self._origFont)
+
+
+
+class GroupCategoryRow(CategoryRow):
+    def __init__(self, category: TagCategoryDef):
+        super().__init__(category)
+        #self.spinThreshold.setMinimum(0.0)
+        self.chkInclude.toggled.connect(self._onIncludeToggled)
+
+        self.spinThreshold.wheelEvent    = self._disableWheelEvent
+        self.cboThresholdMode.wheelEvent = self._disableWheelEvent
+
+    @Slot(bool)
+    def _onIncludeToggled(self, checked: bool):
+        stylesheet = f"color: {colorlib.GREEN}" if checked else ""
+        self.chkInclude.setStyleSheet(stylesheet)
+
+    @staticmethod
+    def _disableWheelEvent(event: QtGui.QWheelEvent):
+        event.ignore()

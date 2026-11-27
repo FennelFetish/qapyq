@@ -14,6 +14,7 @@ from .backend_config import (
 
 class ModelSettingsSignals(QObject):
     presetListUpdated = Signal(str)
+    presetUpdated     = Signal(str)
 
 
 class ModelSettingsWindow(qtlib.SingletonWindow):
@@ -186,6 +187,8 @@ class BaseSettingsWidget(QtWidgets.QWidget):
         self._onPresetNameEdited(name)
         if newPreset:
             ModelSettingsWindow.signals.presetListUpdated.emit(self.configAttr)
+        else:
+            ModelSettingsWindow.signals.presetUpdated.emit(self.configAttr)
 
     @Slot()
     def deletePreset(self) -> None:
@@ -259,6 +262,7 @@ class LLMModelSettings(BaseSettingsWidget):
 
         super().__init__(configAttr, backends)
 
+    @override
     def build(self, layout: QtWidgets.QGridLayout, row: int):
         self.lblChatFormat = QtWidgets.QLabel("Custom Chat Format:")
         self.txtChatFormat = QtWidgets.QLineEdit()
@@ -328,6 +332,8 @@ class LLMModelSettings(BaseSettingsWidget):
 
         self.inferSettings.updateFields(self.cboBackend.currentData())
 
+
+    @override
     def fromDict(self, settings: dict) -> None:
         super().fromDict(settings)
 
@@ -350,6 +356,7 @@ class LLMModelSettings(BaseSettingsWidget):
         self.inferSettings.fromDict(sampleSettings)
         self.inferSettings.updateFields(self.cboBackend.currentData())
 
+    @override
     def toDict(self) -> dict:
         settings = super().toDict()
         settings["gpu_layers"] = self.spinGpuLayers.value()
@@ -398,6 +405,7 @@ class CaptionModelSettings(LLMModelSettings):
 
         self.lblGpuLayers.setText("LLM GPU Layers:")
 
+    @override
     @Slot(int)
     def _onBackendChanged(self, index: int):
         super()._onBackendChanged(index)
@@ -409,10 +417,13 @@ class CaptionModelSettings(LLMModelSettings):
         for w in (self.lblVisGpuLayers, self.spinVisGpuLayers):
             w.setEnabled(not enabled)
 
+    @override
     def _choosePath(self, target: QtWidgets.QLineEdit, altTarget: QtWidgets.QLineEdit | None = None, pathModeOverride=None):
         altTarget = self.txtProjectorPath if target == self.txtPath else self.txtPath
         super()._choosePath(target, altTarget, pathModeOverride)
 
+
+    @override
     def fromDict(self, settings: dict) -> None:
         super().fromDict(settings)
         self.txtProjectorPath.setText(settings.get("proj_path", ""))
@@ -422,6 +433,7 @@ class CaptionModelSettings(LLMModelSettings):
             visGpuLayers = 100
         self.spinVisGpuLayers.setValue(visGpuLayers)
 
+    @override
     def toDict(self) -> dict:
         settings = super().toDict()
         if self.backendType == BackendTypes.LLAMA_CPP:
@@ -437,6 +449,7 @@ class TagModelSettings(BaseSettingsWidget):
     def __init__(self, configAttr: str, backends: dict[str, BackendDef]):
         super().__init__(configAttr, backends)
 
+    @override
     def build(self, layout: QtWidgets.QGridLayout, row: int):
         self.lblTagListPath = QtWidgets.QLabel("Tag List Path:")
         self.txtTagListPath = QtWidgets.QLineEdit()
@@ -448,6 +461,16 @@ class TagModelSettings(BaseSettingsWidget):
         layout.addWidget(self.btnChooseTagList, row, 6)
 
         row += 1
+        self.txtCaptionPresetPath = QtWidgets.QLineEdit()
+        self.txtCaptionPresetPath.setPlaceholderText("Optional: Preset with tag generation overrides")
+        layout.addWidget(QtWidgets.QLabel("Caption Preset Path:"), row, 0)
+        layout.addWidget(self.txtCaptionPresetPath, row, 1, 1, 5)
+
+        self.btnChooseCaptionPreset = QtWidgets.QPushButton("Choose...")
+        self.btnChooseCaptionPreset.clicked.connect(self._chooseCaptionPresetPath)
+        layout.addWidget(self.btnChooseCaptionPreset, row, 6)
+
+        row += 1
         from .tag_settings import TagSettingsWidget
         self.tagSettings = TagSettingsWidget()
         layout.addWidget(self.tagSettings, row, 0, 1, 7)
@@ -455,12 +478,29 @@ class TagModelSettings(BaseSettingsWidget):
         # Defer expansion - category rows in TagSettingsWidget don't exist yet
         QTimer.singleShot(0, lambda: self.tagSettings.expand(animate=False))
 
+    @override
+    def _choosePath(self, target: QtWidgets.QLineEdit, altTarget: QtWidgets.QLineEdit | None = None, pathModeOverride=None):
+        altTarget = self.txtTagListPath if target == self.txtPath else self.txtPath
+        super()._choosePath(target, altTarget, pathModeOverride)
+
+    @Slot()
+    def _chooseCaptionPresetPath(self):
+        fileFilter = "JSON (*.json)"
+        path = self.txtCaptionPresetPath.text() or Config.pathExport
+        path = os.path.join(Config.pathExport, path)
+        path, filter = QtWidgets.QFileDialog.getOpenFileName(self, "Load preset", path, fileFilter)
+
+        if path:
+            path = os.path.abspath(path)
+            self.txtCaptionPresetPath.setText(path)
+
     @property
     def backendNeedsTagList(self) -> bool:
         """Whether tag names come from a separate CSV file instead of a model folder."""
         backendDef: BackendDef = self.cboBackend.currentData()
         return "csv_tags" in backendDef.features
 
+    @override
     @Slot(int)
     def _onBackendChanged(self, index: int):
         super()._onBackendChanged(index)
@@ -474,24 +514,25 @@ class TagModelSettings(BaseSettingsWidget):
         if self.tagSettings.rebuildCategories(self.cboBackend.currentData()):
             self.tagSettings.setDefaultValues()
 
-    def _choosePath(self, target: QtWidgets.QLineEdit, altTarget: QtWidgets.QLineEdit | None = None, pathModeOverride=None):
-        altTarget = self.txtTagListPath if target == self.txtPath else self.txtPath
-        super()._choosePath(target, altTarget, pathModeOverride)
 
-
+    @override
     def fromDict(self, settings: dict) -> None:
         super().fromDict(settings)
         self.txtTagListPath.setText(settings.get("csv_path", ""))
+        self.txtCaptionPresetPath.setText(settings.get("caption_preset_path", ""))
 
         sampleSettings = settings.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
         self.tagSettings.rebuildCategories(self.cboBackend.currentData())
         self.tagSettings.fromDict(sampleSettings)
 
+    @override
     def toDict(self) -> dict:
         settings = super().toDict()
 
         if self.backendNeedsTagList:
             settings["csv_path"] = self.txtTagListPath.text()
+
+        settings["caption_preset_path"] = self.txtCaptionPresetPath.text()
 
         settings[Config.INFER_PRESET_SAMPLECFG_KEY] = self.tagSettings.toDict()
         return settings
@@ -531,7 +572,7 @@ class MaskModelSettings(BaseSettingsWidget):
         backend: BackendDef = self.cboBackend.currentData()
         return "classes" in backend.features
 
-
+    @override
     @Slot(int)
     def _onBackendChanged(self, index: int):
         super()._onBackendChanged(index)
@@ -544,6 +585,7 @@ class MaskModelSettings(BaseSettingsWidget):
             widget.setEnabled(llama)
 
 
+    @override
     def fromDict(self, settings: dict) -> None:
         super().fromDict(settings)
         self.txtProjectorPath.setText(settings.get("proj_path", ""))
@@ -552,6 +594,7 @@ class MaskModelSettings(BaseSettingsWidget):
             classes = ", ".join(settings.get("classes", []))
             self.txtClasses.setPlainText(classes)
 
+    @override
     def toDict(self) -> dict:
         settings = super().toDict()
 
@@ -607,9 +650,7 @@ class ScaleModelSettings(BaseSettingsWidget):
     def __init__(self, configAttr: str, backends: dict[str, BackendDef]):
         super().__init__(configAttr, backends)
 
-    def _buildBase(self, layout: QtWidgets.QGridLayout, row: int) -> int:
-        return row
-
+    @override
     def build(self, layout: QtWidgets.QGridLayout, row: int):
         layout.setColumnStretch(1, 0)
         layout.setColumnMinimumWidth(3, 12)
@@ -699,6 +740,7 @@ class ScaleModelSettings(BaseSettingsWidget):
                 level[1].setText("")
 
 
+    @override
     def fromDict(self, settings: dict) -> None:
         # Ignore backend since there's only one
 
@@ -719,7 +761,7 @@ class ScaleModelSettings(BaseSettingsWidget):
                 self.scaleLevels[i][0].setValue(level.get(self.LEVELKEY_THRESHOLD, 1.0))
             self.scaleLevels[i][1].setText(level.get(self.LEVELKEY_MODELPATH, ""))
 
-
+    @override
     def toDict(self) -> dict:
         levels = list()
         for spinThreshold, txtModelPath in self.scaleLevels:
@@ -744,6 +786,7 @@ class EmbeddingModelSettings(BaseSettingsWidget):
         super().__init__(configAttr, backends)
         self._loadedProcessing: str = ""
 
+    @override
     def build(self, layout: QtWidgets.QGridLayout, row: int):
         row += 1
         layout.addWidget(QtWidgets.QLabel("Prompt Templates:"), row, 0)
@@ -811,6 +854,7 @@ class EmbeddingModelSettings(BaseSettingsWidget):
     def backendNeedsSeparateModels(self):
         return self.backendType == BackendTypes.ONNX
 
+    @override
     @Slot(int)
     def _onBackendChanged(self, index: int):
         super()._onBackendChanged(index)
@@ -833,6 +877,7 @@ class EmbeddingModelSettings(BaseSettingsWidget):
             self.cboProcessing.setCurrentIndex(0)
 
 
+    @override
     def fromDict(self, settings: dict) -> None:
         super().fromDict(settings)
         sampleCfg: dict = settings.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
@@ -861,7 +906,7 @@ class EmbeddingModelSettings(BaseSettingsWidget):
             self.cboAggregate.setCurrentIndex(0)
             self._loadedProcessing = ""
 
-
+    @override
     def toDict(self) -> dict:
         settings = super().toDict()
 

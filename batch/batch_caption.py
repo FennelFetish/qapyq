@@ -255,7 +255,6 @@ class BatchCaptionTask(BatchInferenceTask):
 
         if self.doCaption:
             models.append("caption")
-            proc.setupCaption(self.configs.getHostConfig(proc.procCfg.hostName))
 
             self.writeKeys = set(info.name for info in PromptUtil.filter(self.prompts, lambda info: not info.hidden))
 
@@ -266,12 +265,18 @@ class BatchCaptionTask(BatchInferenceTask):
         if self.doTag:
             if not self.tagName:
                 raise ValueError("Empty storage key for tags")
+            if exception := self.tagConfig.get("exception"):
+                raise exception
 
             models.append("tag")
-            proc.setupTag(self.tagConfig)
 
         modelsText = " and ".join(models)
         self.signals.progressMessage.emit(f"Loading {modelsText} model ...")
+
+        if self.doCaption:
+            proc.setupCaption(self.configs.getHostConfig(proc.procCfg.hostName))
+        if self.doTag:
+            proc.setupTag(self.tagConfig)
 
 
     def runCheckFile(self, imgFile: str, proc: InferenceProcess) -> Callable | None:

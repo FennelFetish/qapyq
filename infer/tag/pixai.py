@@ -25,7 +25,7 @@ class PixAiTag(WDTag):
     @override
     def setConfig(self, config: dict):
         super().setConfig(config)
-        self.ratings.include = False
+        self.categories["rating"].include = False
 
 
     def _prepareMat(self, img: np.ndarray, blend: bool = False) -> np.ndarray:

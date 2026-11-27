@@ -1,3 +1,4 @@
+from __future__ import annotations
 import json
 from enum import Enum
 
@@ -33,16 +34,23 @@ class CaptionPreset:
         self.searchReplace  = list[tuple[str, str]]()
         self.banned         = list[str]()
 
-    def addGroup(self, name: str, color: str, exclusivity: MutualExclusivity, combineTags: bool, captions: list[str]):
+    def addGroup(
+        self, name: str, color: str, exclusivity: MutualExclusivity, combineTags: bool, captions: list[str], threshold: CaptionPresetGroupThreshold | None
+    ) -> CaptionPresetGroup:
         group = CaptionPresetGroup()
         group.name = name
         group.color = color
         group.exclusivity = exclusivity
         group.combineTags = combineTags
         group.captions.extend(captions)
-        self.groups.append(group)
 
-    def toDict(self):
+        if threshold is not None:
+            group.threshold = threshold
+
+        self.groups.append(group)
+        return group
+
+    def toDict(self) -> dict:
         groupData = [g.toDict() for g in self.groups]
         conditionals = [condRule.toDict() for condRule in self.conditionals]
         return {
@@ -92,17 +100,19 @@ class CaptionPreset:
         self.wildcards                  = data.get("wildcards", {})
 
         self.groups.clear()
-        for group in data.get("groups", []):
-            self.addGroup(
+        for group in data.get("groups") or list[dict]():
+            presetGroup = self.addGroup(
                 group.get("name", "Group"),
                 group.get("color", "#000"),
                 self.loadExclusivity(group),
                 bool(group.get("combine_tags", False)),
-                group.get("captions", [])
+                group.get("captions") or [],
+                None,
             )
+            presetGroup.threshold.fromDict(group.get("threshold") or {})
 
         self.conditionals.clear()
-        for condData in data.get("conditionals", []):
+        for condData in data.get("conditionals") or list[dict]():
             cond = CaptionPresetConditional()
             cond.fromDict(condData)
             self.conditionals.append(cond)
@@ -124,6 +134,38 @@ class CaptionPreset:
 
 
 
+class CaptionPresetGroupThreshold:
+    DEFAULT_THRESHOLD       = 0.02
+    DEFAULT_THRESHOLD_MODE  = "fixed"
+    DEFAULT_ONLY_MAX        = True
+
+    def __init__(self):
+        self.enabled: bool      = False
+        self.threshold: float   = self.DEFAULT_THRESHOLD
+        self.thresholdMode: str = self.DEFAULT_THRESHOLD_MODE
+        self.onlyMax: bool      = self.DEFAULT_ONLY_MAX
+
+    def toDict(self) -> dict:
+        data = {}
+
+        if self.enabled:
+            data["enabled"] = True
+        if self.threshold != self.DEFAULT_THRESHOLD:
+            data["threshold"] = self.threshold
+        if self.thresholdMode != self.DEFAULT_THRESHOLD_MODE:
+            data["threshold_mode"] = self.thresholdMode
+        if self.onlyMax != self.DEFAULT_ONLY_MAX:
+            data["only_max"] = self.onlyMax
+
+        return data
+
+    def fromDict(self, data: dict):
+        self.enabled        = bool(data.get("enabled"))
+        self.threshold      = float(data.get("threshold", self.DEFAULT_THRESHOLD))
+        self.thresholdMode  = str(data.get("threshold_mode", self.DEFAULT_THRESHOLD_MODE))
+        self.onlyMax        = bool(data.get("only_max", self.DEFAULT_ONLY_MAX))
+
+
 class CaptionPresetGroup:
     def __init__(self):
         self.name: str = "Group"
@@ -131,14 +173,16 @@ class CaptionPresetGroup:
         self.exclusivity: MutualExclusivity = MutualExclusivity.Disabled
         self.combineTags: bool = False
         self.captions: list[str] = []
+        self.threshold: CaptionPresetGroupThreshold = CaptionPresetGroupThreshold()
 
-    def toDict(self):
+    def toDict(self) -> dict:
         return {
             "name": self.name,
             "color": self.color,
             "exclusivity": self.exclusivity.value,
             "combine_tags": self.combineTags,
-            "captions": list(self.captions)
+            "threshold": self.threshold.toDict(),
+            "captions": list(self.captions),
         }
 
 

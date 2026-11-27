@@ -8,17 +8,15 @@ from host.imagecache import ImageFile
 from config import Config
 from infer.devmap import DevMap
 from .JoytagModels import VisionModel
-from .tag import TagBackend, ThresholdMode
+from .tag import CategoryBuilder, TagBackend, ThresholdContext, ThresholdMode
 
 
 class JoyTag(TagBackend):
+    CATEGORIES = ("general",)
     DEFAULT_THRESH = 0.4
 
     def __init__(self, config: dict):
         super().__init__()
-
-        self.thresholdMode: ThresholdMode = ThresholdMode(self.DEFAULT_THRESH, False)
-        self.setConfig(config)
 
         self.device, _ = DevMap.getTorchDeviceDtype()
 
@@ -28,13 +26,24 @@ class JoyTag(TagBackend):
         tagsPath = os.path.join(modelDir, "top_tags.txt")
         with open(tagsPath, 'r') as file:
             lines = (self.removeUnderscore(line.strip()) for line in file.readlines())
-            self.topTags = [line for line in lines if line]
+            topTags = [line for line in lines if line]
+
+        tagCategories = [0] * len(topTags)
+        self.categories = CategoryBuilder(self.CATEGORIES, self.CATEGORIES, topTags, tagCategories)
+        self.setConfig(config)
 
 
     @override
     def setConfig(self, config: dict):
-        config = config.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
-        self.thresholdMode = ThresholdMode.fromConfig(config, "threshold", "threshold_mode", self.DEFAULT_THRESH)
+        sample: dict = config.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
+
+        customThresholds = sample.get("group_thresholds", [])
+        self.categories.update(customThresholds)
+
+        general = self.categories["general"]
+        general.include = True
+        general.mode = ThresholdMode.fromConfig(sample, "threshold", "threshold_mode", self.DEFAULT_THRESH)
+        general.minThreshold = self.MIN_THRESH
 
 
     @staticmethod
@@ -55,45 +64,23 @@ class JoyTag(TagBackend):
 
         if imgFile.isVideo():
             for batch in self.loadVideoSquare(imgFile, self.model.image_size, rgb=True):
-                batchTensor = self._prepareTensor(batch)
-                batchPreds = self.predict(batchTensor)
-                batchPreds = batchPreds.mean(0)
+                batchPreds = self._predict(batch).mean(0)
                 preds = batchPreds if preds is None else torch.maximum(preds, batchPreds, out=preds)
 
         else:
             img = self.loadImageSquare(imgFile, self.model.image_size, rgb=True)
-            img = np.expand_dims(img, axis=0)
-            batchTensor = self._prepareTensor(img)
-            preds = self.predict(batchTensor)[0]
+            preds = self._predict(img[None])[0]
 
-        return self.predsToTags(preds.cpu())
+        threshCtx = ThresholdContext(self.categories.tagNames, preds.cpu().numpy())
+        groups = [threshCtx.getGroupTags(group) for group in self.categories.sortGroups]
+        return self.SEP.join(filter(None, groups))
 
 
     @torch.inference_mode()
-    def predict(self, batchTensor: torch.Tensor) -> torch.Tensor:
+    def _predict(self, batchMat: np.ndarray) -> torch.Tensor:
+        batchTensor = self._prepareTensor(batchMat)
         batch = { "image": batchTensor.to(self.device) }
 
         with torch.amp.autocast_mode.autocast(self.device.type, enabled=True):
             predictions: dict[str, torch.Tensor] = self.model(batch)
-            tagPredictions = predictions["tags"]
-            tagPredictions = tagPredictions.sigmoid()
-
-        return tagPredictions
-
-
-    def predsToTags(self, tagPredictions: torch.Tensor) -> str:
-        if self.thresholdMode.adaptive:
-            preds = tagPredictions.numpy()
-            threshold = self.thresholdMode.calcAdaptiveThreshold(preds)
-            threshold = max(threshold, self.MIN_THRESH)
-        else:
-            preds = tagPredictions
-            threshold = self.thresholdMode.threshold
-
-        tagScores = sorted(
-            ((tag, score) for tag, score in zip(self.topTags, preds) if score > threshold),
-            key=lambda x: x[1],
-            reverse=True
-        )
-
-        return self.SEP.join(x[0] for x in tagScores)
+            return predictions["tags"].sigmoid()

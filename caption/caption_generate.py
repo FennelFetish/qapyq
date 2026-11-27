@@ -1,5 +1,6 @@
 import os, time, re, traceback, weakref
-from typing import Iterable
+from typing import Iterable, TYPE_CHECKING
+from typing_extensions import override
 from enum import Enum
 from PySide6 import QtWidgets
 from PySide6.QtCore import Qt, Slot, Signal, QThreadPool, QRunnable, QObject, QMutex, QMutexLocker
@@ -14,6 +15,9 @@ from lib.filelist import DataKeys
 from lib import qtlib, util
 from .caption_tab import CaptionTab, MultiEditSupport
 from .caption_context import CaptionContext
+
+if TYPE_CHECKING:
+    from .caption_groups import CaptionGroups
 
 
 CONTENT_CAPTION = "caption"
@@ -63,7 +67,7 @@ class CaptionGenerate(CaptionTab):
         layout.addWidget(self.inferSettings, row, 0, 1, 4)
 
         row += 1
-        self.tagSettings = TagPresetWidget()
+        self.tagSettings = GenerateTagPresetWidget(self.ctx.groups)
         layout.addWidget(self.tagSettings, row, 0, 1, 4)
 
         row += 1
@@ -256,6 +260,63 @@ class CaptionGenerate(CaptionTab):
 
 
 
+class GenerateTagPresetWidget(TagPresetWidget):
+    def __init__(self, groups: 'CaptionGroups'):
+        super().__init__()
+        self.groups = groups
+
+    @override
+    def _buildFirstRow(self) -> tuple[QtWidgets.QLayout | None, QtWidgets.QLayout | None]:
+        firstRow = super()._buildFirstRow()
+
+        layout = QtWidgets.QHBoxLayout()
+        layout.setAlignment(Qt.AlignmentFlag.AlignRight)
+
+        self.lblThresholdSource = QtWidgets.QLabel("Tag generation overrides from:")
+        layout.addWidget(self.lblThresholdSource, 1)
+
+        self.cboThresholdSource = QtWidgets.QComboBox()
+        self.cboThresholdSource.setMaximumWidth(196)
+        self.cboThresholdSource.addItem("Preset",           (True, False))
+        self.cboThresholdSource.addItem("Current Groups",   (False, True))
+        self.cboThresholdSource.addItem("Preset, Groups",   (True, True))
+        self.cboThresholdSource.addItem("Disabled",         (False, False))
+        layout.addWidget(self.cboThresholdSource)
+
+        return firstRow[0], layout
+
+    @override
+    def _updateCaptionPreset(self) -> str:
+        if presetPath := super()._updateCaptionPreset():
+            tooltip = f"Preset: {presetPath}"
+            presetFile = os.path.split(presetPath)[1]
+        else:
+            tooltip = ""
+            presetFile = "none"
+
+        self.lblThresholdSource.setToolTip(tooltip)
+        self.cboThresholdSource.setToolTip(tooltip)
+        self.cboThresholdSource.setItemText(0, f"Preset ({presetFile})")
+        return presetPath
+
+    @override
+    def _getTagGroupThresholds(self, config: dict) -> list[dict]:
+        srcPreset, srcGroups = self.cboThresholdSource.currentData()
+        thresholds = super()._getTagGroupThresholds(config) if srcPreset else []
+
+        for group in self.groups.groups if srcGroups else ():
+            if not group.thresholdEnabled:
+                continue
+
+            if tags := group.captionsExpandWildcards:
+                data = group.getThresholdPreset().toDict()
+                data["tags"] = tags
+                thresholds.append(data)
+
+        return thresholds
+
+
+
 class CurrentVariableParser(TemplateVariableParser):
     CURRENT_VAR_NAME = "current"
     CURRENT_VAR_PATTERN = re.compile(r'{{.*current.*}}')
@@ -436,6 +497,9 @@ class InferenceTask(QObject):
 
 
     def prepare(self, proc: InferenceProcess):
+        if CONTENT_TAG in self.content and (exception := self.tagConfig.get("exception")):
+            raise exception
+
         for c in self.content:
             if c == CONTENT_CAPTION:
                 proc.setupCaption(self.configs.getHostConfig(proc.procCfg.hostName))
