@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, Slot
 
 from config import Config
 from caption.caption_preset import CaptionPreset, CaptionPresetGroupThreshold
-from .backend_config import TagBackendDef, TagCategoryDef, BackendsTag, backendDefForName
+from .backend_config import TagBackendDef, TagCategoryDef, TagDefault, BackendsTag, backendDefForName
 from .model_settings import ModelSettingsWindow
 from .inference_settings import PresetMenu, LABEL_WIDTH
 
@@ -15,10 +15,8 @@ from .inference_settings import PresetMenu, LABEL_WIDTH
 THRESHOLD_MODES = (
     ("Fixed Threshold", "fixed"),
     ("Adaptive Strict", "adapt_strict"),
-    ("Adaptive Lax", "adapt_lax")
+    ("Adaptive Lax",    "adapt_lax")
 )
-
-DEFAULT_THRESHOLD_MODE = THRESHOLD_MODES[0][1]
 
 
 DEFAULT_INCLUDE = ("", "character")
@@ -58,7 +56,7 @@ class TagSettingsWidget(superqt.QCollapsible):
         # In Caption/Batch window, show menu next to preset combo box
         # and display categories in 2 columns to save vertical space.
         row = 0
-        if firstRow := self._buildFirstRow():
+        if any(firstRow := self._buildFirstRow()):
             if firstRow[0]:
                 layout.addLayout(firstRow[0], row, 0)
             if firstRow[1]:
@@ -150,7 +148,7 @@ class TagSettingsWidget(superqt.QCollapsible):
 
             if row.hasThreshold:
                 row.threshold  = float(settings.get(f"{keyPrefix}threshold", cat.threshold))
-                row.threshMode = str(settings.get(f"{keyPrefix}threshold_mode", DEFAULT_THRESHOLD_MODE))
+                row.threshMode = str(settings.get(f"{keyPrefix}threshold_mode", TagDefault.THRESHOLD_MODE))
                 row.onlyMax    = bool(settings.get(f"{keyPrefix}only_max", cat.onlyMax))
 
     def toDict(self) -> dict:
@@ -187,6 +185,7 @@ class TagPresetWidget(TagSettingsWidget):
 
     @override
     def _buildFirstRow(self) -> tuple[QtWidgets.QLayout | None, QtWidgets.QLayout | None]:
+        # Left column
         layout = QtWidgets.QHBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(1)
@@ -207,10 +206,19 @@ class TagPresetWidget(TagSettingsWidget):
         btnMenu.setFixedSize(36, 24)
         layout.addWidget(btnMenu)
 
-        self.lblCaptionPresetFile = QtWidgets.QLabel("")
+        # Right column
+        self.cboThresholdSource = QtWidgets.QComboBox()
+        self.cboThresholdSource.setMaximumWidth(196)
+        self.cboThresholdSource.addItem("Preset",   {"preset"})
+        self.cboThresholdSource.addItem("Disabled", set())
 
         layoutRight = QtWidgets.QHBoxLayout()
-        layoutRight.addWidget(self.lblCaptionPresetFile)
+        layoutRight.setContentsMargins(0, 0, 0, 0)
+        layoutRight.setSpacing(16)
+
+        layoutRight.addWidget(QtWidgets.QLabel("Tag generation overrides from:"))
+        layoutRight.addWidget(self.cboThresholdSource, stretch=1)
+
         return layout, layoutRight
 
     @override
@@ -256,17 +264,17 @@ class TagPresetWidget(TagSettingsWidget):
             title += f": {name}"
         self.setText(title)
 
-    def _updateCaptionPreset(self) -> str:
+    def _updateCaptionPreset(self):
         preset = self.getSelectedPreset() or {}
-        if presetPath := preset.get("caption_preset_path", ""):
-            presetFile = os.path.split(presetPath)[1]
-            text = f"Tag generation overrides from preset: {presetFile}"
+        if presetPath := str(preset.get("caption_preset_path", "")):
+            tooltip = f"Caption Preset: {presetPath}"
+            presetFile = os.path.split(presetPath)[1].removesuffix(".json")
         else:
-            text = ""
+            tooltip = ""
+            presetFile = "none"
 
-        self.lblCaptionPresetFile.setText(text)
-        self.lblCaptionPresetFile.setToolTip(presetPath)
-        return presetPath
+        self.cboThresholdSource.setToolTip(tooltip)
+        self.cboThresholdSource.setItemText(0, f"Preset ({presetFile})")
 
 
     def reloadPresetList(self, selectName: str | None = None):
@@ -295,7 +303,7 @@ class TagPresetWidget(TagSettingsWidget):
 
         try:
             # If this is the first preset being created (hasItems=False), let `reloadPresetList` load the config and rebuild categories.
-            # Suppress update otherwise, so changes to the current values in this widget aren't overridden.
+            # Suppress update otherwise, so unsaved changes to the values in this widget aren't overridden.
             self.preset.blockSignals(hasItems)
             self.reloadPresetList(currentName)
         finally:
@@ -335,6 +343,7 @@ class TagPresetWidget(TagSettingsWidget):
     def fromDict(self, settings: dict):
         super().fromDict(settings)
         self._updateCaptionPreset()
+        self.cboThresholdSource.setCurrentIndex(0)
 
 
     def getInferenceConfig(self) -> dict:
@@ -344,18 +353,24 @@ class TagPresetWidget(TagSettingsWidget):
         preset = copy.deepcopy(preset)
 
         sampleCfg = self.toDict()
-        preset[Config.INFER_PRESET_SAMPLECFG_KEY] = sampleCfg
 
         try:
-            sampleCfg["group_thresholds"] = self._getTagGroupThresholds(preset)
+            # The backend doesn't need the preset path, so remove it from the config to avoid model reloads via InferenceProc.setupTag().
+            # Always call _getTagGroupThresholds() even when the preset path is empty so child classes can populate the group thresholds.
+            captionPresetPath = str(preset.pop("caption_preset_path", ""))
+            sampleCfg["group_thresholds"] = self._getTagGroupThresholds(captionPresetPath)
         except Exception as ex:
             return {"exception": ex}
 
+        preset[Config.INFER_PRESET_SAMPLECFG_KEY] = sampleCfg
         return preset
 
-    def _getTagGroupThresholds(self, config: dict) -> list[dict]:
-        presetPath = config.get("caption_preset_path")
+    def _getTagGroupThresholds(self, presetPath: str) -> list[dict]:
         if not presetPath:
+            return []
+
+        src: set = self.cboThresholdSource.currentData()
+        if "preset" not in src:
             return []
 
         try:
@@ -368,11 +383,10 @@ class TagPresetWidget(TagSettingsWidget):
 
         thresholds = []
         for group in preset.groups:
-            thresh = group.threshold
-            if not (thresh.enabled and group.captions):
+            if not (group.threshold.enabled and group.captions):
                 continue
 
-            data = thresh.toDict()
+            data = group.threshold.toDict()
             data["tags"] = [
                 tag
                 for origTag in group.captions
@@ -410,7 +424,7 @@ class CategoryRow(QtWidgets.QHBoxLayout):
         self.spinThreshold = QtWidgets.QDoubleSpinBox()
         self.spinThreshold.setMaximumHeight(22)
         self.spinThreshold.setDecimals(3)
-        self.spinThreshold.setRange(0.01, 1.0)
+        self.spinThreshold.setRange(TagDefault.MIN_THRESHOLD, 1.0)
         self.spinThreshold.setSingleStep(0.01)
 
         self.cboThresholdMode = QtWidgets.QComboBox()

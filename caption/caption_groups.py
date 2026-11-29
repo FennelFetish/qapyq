@@ -5,7 +5,7 @@ from PySide6 import QtWidgets, QtGui
 from PySide6.QtCore import QSignalBlocker, Qt, Slot, Signal
 from lib import colorlib, util, qtlib
 from ui.flow_layout import FlowLayout, ReorderWidget, ManualStartReorderWidget, ReorderDragHandle
-from infer.backend_config import TagCategoryDef
+from infer.backend_config import TagCategoryDef, TagDefault
 from infer.tag_settings import CategoryRow
 from .caption_tab import CaptionTab
 from .caption_preset import CaptionPreset, CaptionPresetGroupThreshold, MutualExclusivity
@@ -270,7 +270,7 @@ class CaptionGroups(CaptionTab):
 
 
 class CaptionControlGroup(QtWidgets.QWidget):
-    TAG_CATEGORY_DEF = TagCategoryDef("generation override", 0.02, True)
+    TAG_CATEGORY_DEF = TagCategoryDef("generation override", TagDefault.GROUP_THRESHOLD, TagDefault.GROUP_ONLY_MAX)
 
     def __init__(self, groups: CaptionGroups, name: str):
         super().__init__()
@@ -835,7 +835,6 @@ class ExclusivityComboBox(qtlib.NonScrollComboBox):
 class GroupCategoryRow(CategoryRow):
     def __init__(self, category: TagCategoryDef):
         super().__init__(category)
-        #self.spinThreshold.setMinimum(0.0)
         self.chkInclude.toggled.connect(self._onIncludeToggled)
 
         self.spinThreshold.wheelEvent    = self._disableWheelEvent

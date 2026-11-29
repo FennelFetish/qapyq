@@ -110,27 +110,25 @@ class PixAiTagV1(TagBackend):
 
     @override
     def tag(self, imgFile: ImageFile) -> str:
-        preds: np.ndarray = None
+        preds: torch.Tensor = None
 
         if imgFile.isVideo():
             for batch in self.loadVideoSquare(imgFile, self.imgInputSize, rgb=True, padColor=0):
                 predsBatch = self._predict(batch).mean(0)
-                preds = predsBatch if preds is None else np.maximum(preds, predsBatch, out=preds)
+                preds = predsBatch if preds is None else torch.maximum(preds, predsBatch, out=preds)
         else:
             img = self.loadImageSquare(imgFile, self.imgInputSize, rgb=True, padColor=0, blendColor=255)
             preds = self._predict(img[None])[0]
 
-        threshCtx = ThresholdContext(self.categories.tagNames, preds)
-        groups = [threshCtx.getGroupTags(group) for group in self.categories.sortGroups]
-        return self.SEP.join(filter(None, groups))
+        return ThresholdContext.getTags(self.categories, preds.cpu().numpy())
 
 
     @torch.inference_mode()
-    def _predict(self, batchMat: np.ndarray) -> np.ndarray:
+    def _predict(self, batchMat: np.ndarray) -> torch.Tensor:
         """Return per-tag sigmoid probabilities with shape (batch, numTags)."""
         batchTensor = self._prepareTensor(batchMat).to(self.device, dtype=self.dtype)
         logits: torch.Tensor = self.model(batchTensor)
-        return logits.sigmoid().to("cpu", dtype=torch.float32).numpy()
+        return logits.float().sigmoid()
 
 
     @staticmethod

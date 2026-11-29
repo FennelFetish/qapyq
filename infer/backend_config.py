@@ -33,6 +33,13 @@ class BackendDef:
         self.features = frozenset(features)
 
 
+class TagDefault:
+    """Default values for UI and backend."""
+    THRESHOLD_MODE: str     = "fixed"
+    MIN_THRESHOLD: float    = 0.01
+    GROUP_THRESHOLD: float  = 0.02
+    GROUP_ONLY_MAX: bool    = True
+
 class TagCategoryDef(NamedTuple):
     name: str
     threshold: float | None

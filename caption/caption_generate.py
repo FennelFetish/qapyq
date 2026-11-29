@@ -265,46 +265,18 @@ class GenerateTagPresetWidget(TagPresetWidget):
         super().__init__()
         self.groups = groups
 
-    @override
-    def _buildFirstRow(self) -> tuple[QtWidgets.QLayout | None, QtWidgets.QLayout | None]:
-        firstRow = super()._buildFirstRow()
-
-        layout = QtWidgets.QHBoxLayout()
-        layout.setAlignment(Qt.AlignmentFlag.AlignRight)
-
-        self.lblThresholdSource = QtWidgets.QLabel("Tag generation overrides from:")
-        layout.addWidget(self.lblThresholdSource, 1)
-
-        self.cboThresholdSource = QtWidgets.QComboBox()
-        self.cboThresholdSource.setMaximumWidth(196)
-        self.cboThresholdSource.addItem("Preset",           (True, False))
-        self.cboThresholdSource.addItem("Current Groups",   (False, True))
-        self.cboThresholdSource.addItem("Preset, Groups",   (True, True))
-        self.cboThresholdSource.addItem("Disabled",         (False, False))
-        layout.addWidget(self.cboThresholdSource)
-
-        return firstRow[0], layout
+        self.cboThresholdSource.insertItem(1, "Current Groups", {"groups"})
+        self.cboThresholdSource.insertItem(2, "Preset & Groups", {"preset", "groups"})
 
     @override
-    def _updateCaptionPreset(self) -> str:
-        if presetPath := super()._updateCaptionPreset():
-            tooltip = f"Preset: {presetPath}"
-            presetFile = os.path.split(presetPath)[1]
-        else:
-            tooltip = ""
-            presetFile = "none"
+    def _getTagGroupThresholds(self, presetPath: str) -> list[dict]:
+        thresholds = super()._getTagGroupThresholds(presetPath)
 
-        self.lblThresholdSource.setToolTip(tooltip)
-        self.cboThresholdSource.setToolTip(tooltip)
-        self.cboThresholdSource.setItemText(0, f"Preset ({presetFile})")
-        return presetPath
+        src: set = self.cboThresholdSource.currentData()
+        if "groups" not in src:
+            return thresholds
 
-    @override
-    def _getTagGroupThresholds(self, config: dict) -> list[dict]:
-        srcPreset, srcGroups = self.cboThresholdSource.currentData()
-        thresholds = super()._getTagGroupThresholds(config) if srcPreset else []
-
-        for group in self.groups.groups if srcGroups else ():
+        for group in self.groups.groups:
             if not group.thresholdEnabled:
                 continue
 

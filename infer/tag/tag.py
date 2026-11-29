@@ -5,8 +5,8 @@ from typing import Iterable, Iterator, NamedTuple, Sequence, TypeVar
 import cv2 as cv
 import numpy as np
 from host.imagecache import ImageFile
+from infer.backend_config import TagDefault
 from lib import videorw
-from caption.caption_preset import CaptionPresetGroupThreshold
 
 
 # TODO: Mode in which tags below a threshold are only added if they are a superset of tags above the threshold,
@@ -30,7 +30,7 @@ class ThresholdMode(NamedTuple):
     @staticmethod
     def fromConfig(config: dict, thresholdKey: str, modeKey: str, defaultThreshold: float) -> ThresholdMode:
         threshold = float(config.get(thresholdKey, defaultThreshold))
-        thresholdMode = config.get(modeKey, "fixed")
+        thresholdMode = config.get(modeKey, TagDefault.THRESHOLD_MODE)
         match thresholdMode:
             case "fixed":        return ThresholdMode(threshold, False)
             case "adapt_strict": return ThresholdMode(threshold, True, True)
@@ -63,7 +63,16 @@ class ThresholdContext:
         self._pos: int = 0
         self._clusters: list[tuple[np.floating, np.floating, np.floating]] = []
 
-    def getGroupTags(self, categories: Iterable[TagCategory]) -> str:
+    @staticmethod
+    def getTags(categories: CategoryBuilder, probs: np.ndarray) -> str:
+        ctx = ThresholdContext(categories.tagNames, probs)
+        return SEP.join(
+            tag
+            for group in categories.sortGroups
+            for tag in ctx.getGroupTags(group)
+        )
+
+    def getGroupTags(self, categories: Iterable[TagCategory]) -> list[str]:
         selections: list[np.ndarray] = []
 
         for cat in categories:
@@ -86,12 +95,25 @@ class ThresholdContext:
                 selections.append(cat.indexes[catProbs > threshold])
 
         if not selections:
-            return ""
+            return []
 
-        select = np.concatenate(selections)
-        order  = np.argsort(-self.probs[select], kind="stable")
-        tags   = self.labels[select[order]].tolist()
-        return SEP.join(tags)
+        if len(selections) == 1:
+            select = selections[0]
+        else:
+            # Keep the order independent of settings: Because the sorting of probs is stable with regards to the index order in 'select',
+            # and custom groups change this order, tie-breaking might flip when tags are placed into separate categories. Hence, sort the selection.
+            select = np.concatenate(selections)
+            select.sort()
+
+        order = np.argsort(-self.probs[select], kind="stable")
+        tags  = self.labels[select[order]].tolist()
+
+        # print("---")
+        # scores = self.probs[select[order]].tolist()
+        # for t, s in zip(tags, scores):
+        #     print(f"{s:.05f}  {t}")
+
+        return tags
 
     # Repeat mcut with the probs after the largest gap and include clusters with:
     # - Strict: All scores >= threshold.
@@ -167,10 +189,10 @@ class TagCategory:
             # Empty categories are not used (not part of CategoryBuilder.sortGroups)
             self._select = slice(0, 0)
 
-        self.include: bool          = False
+        self.include: bool          = True
         self.onlyMax: bool          = False
         self.mode: ThresholdMode    = mode
-        self.minThreshold: float    = 0.01
+        self.minThreshold: float    = TagDefault.MIN_THRESHOLD
 
     def probs(self, probs: np.ndarray) -> np.ndarray:
         return probs[self._select]
@@ -179,15 +201,13 @@ class TagCategory:
     class Builder:
         __slots__ = ("indexes", "include", "onlyMax", "mode")
 
-        def __init__(self, include: bool = False):
+        def __init__(self):
             self.indexes: list[int]  = []
-            self.include: bool       = include
             self.onlyMax: bool       = False
             self.mode: ThresholdMode = ThresholdMode(0.0, False)
 
         def build(self) -> TagCategory:
             cat = TagCategory(self.indexes, self.mode)
-            cat.include = self.include
             cat.onlyMax = self.onlyMax
             return cat
 
@@ -195,22 +215,37 @@ class TagCategory:
 
 class CategoryBuilder:
     def __init__(self, categories: Sequence[str], categoryOrder: Sequence[str], tagNames: Sequence[str], tagCategories: Sequence[int]):
-        self.categories: tuple[str, ...]    = tuple(categories)
-        self.tagCategories: tuple[int, ...] = tuple(tagCategories)
-        self.tagNames: np.ndarray           = np.asarray(tagNames, dtype=object)
+        self.categories: tuple[str, ...]        = tuple(categories)
+        self.tagCategories: tuple[int, ...]     = tuple(tagCategories)
+        self.tagNames: np.ndarray               = np.asarray(tagNames, dtype=object)
 
-        self._tagIndices: dict[str, int]    = {tag: i for i, tag in enumerate(tagNames)}
-        self._categoryOrder: list[int]      = [categories.index(name) for name in categoryOrder]
+        self._tagIndices: dict[str, int]        = {tag: i for i, tag in enumerate(tagNames)}
+        self._categoryOrder: tuple[int, ...]    = tuple(categories.index(name) for name in categoryOrder)
 
         self.origCategories: dict[str, TagCategory] = {}
         self.sortGroups: list[list[TagCategory]]    = []
 
         self._customThresholds: list[dict] | None = None
 
+        if len(self.tagCategories) != self.tagNames.size:
+            raise ValueError("Number of tag names and tag categories do not match")
+
+        if len(self._tagIndices) != self.tagNames.size:
+            duplicates = Counter(tagNames) - Counter(self._tagIndices.keys())
+            duplicates = ", ".join(x[0] for x in duplicates.most_common(20)) + (", ..." if len(duplicates) > 20 else "")
+            raise ValueError(f"Duplicate tag names: {duplicates}")
+
+        if len(set(self._categoryOrder)) != len(categoryOrder):
+            raise ValueError(f"Duplicate category names in requested category order")
+
+
     def __getitem__(self, categoryName: str) -> TagCategory:
         return self.origCategories[categoryName]
 
     def update(self, customThresholds: list[dict]):
+        """Rebuilds all categories if the given `customThresholds` differ from the last ones.
+        The categories will be reset to default values, so they must be reconfigured after calling `update()`.
+        """
         # Initially set to sentinel 'None' so it always rebuilds on first update
         if self._customThresholds == customThresholds:
             return
@@ -234,15 +269,15 @@ class CategoryBuilder:
 
             knownTags: set[str] = self._tagIndices.keys() & groupTags
             if len(knownTags) < len(groupTags):
-                unknownTags = ", ".join(sorted(set(groupTags) - knownTags))
-                print(f"Warning: Tagging model does not know group tags, ignoring: {unknownTags}")
-
+                # unknownTags can be empty when groupTags contains duplicates (e.g. due to wildcards)
+                if unknownTags := ", ".join(sorted(set(groupTags) - knownTags)):
+                    print(f"Warning: Tagging model does not know group tags, ignoring: {unknownTags}")
                 if not knownTags:
                     continue
 
-            cat = TagCategory.Builder(True)
-            cat.onlyMax = bool(group.get("only_max", CaptionPresetGroupThreshold.DEFAULT_ONLY_MAX))
-            cat.mode = ThresholdMode.fromConfig(group, "threshold", "threshold_mode", CaptionPresetGroupThreshold.DEFAULT_THRESHOLD)
+            cat = TagCategory.Builder()
+            cat.onlyMax = bool(group.get("only_max", TagDefault.GROUP_ONLY_MAX))
+            cat.mode = ThresholdMode.fromConfig(group, "threshold", "threshold_mode", TagDefault.GROUP_THRESHOLD)
 
             groupCatIndex = len(categoriesFlat)
             categoriesFlat.append(cat)
@@ -283,11 +318,6 @@ class CategoryBuilder:
 T = TypeVar("T")
 
 class TagBackend(ABC):
-    SEP = SEP
-
-    MIN_THRESH = 0.01
-    MIN_CHAR_THRESH = 0.15
-
     VIDEO_SAMPLE_FPS = 0.5
     VIDEO_MAX_FRAMES = 48
     VIDEO_BATCH_SIZE = 8

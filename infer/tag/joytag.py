@@ -43,7 +43,6 @@ class JoyTag(TagBackend):
         general = self.categories["general"]
         general.include = True
         general.mode = ThresholdMode.fromConfig(sample, "threshold", "threshold_mode", self.DEFAULT_THRESH)
-        general.minThreshold = self.MIN_THRESH
 
 
     @staticmethod
@@ -59,7 +58,7 @@ class JoyTag(TagBackend):
 
 
     @override
-    def tag(self, imgFile: ImageFile):
+    def tag(self, imgFile: ImageFile) -> str:
         preds: torch.Tensor = None
 
         if imgFile.isVideo():
@@ -71,9 +70,7 @@ class JoyTag(TagBackend):
             img = self.loadImageSquare(imgFile, self.model.image_size, rgb=True)
             preds = self._predict(img[None])[0]
 
-        threshCtx = ThresholdContext(self.categories.tagNames, preds.cpu().numpy())
-        groups = [threshCtx.getGroupTags(group) for group in self.categories.sortGroups]
-        return self.SEP.join(filter(None, groups))
+        return ThresholdContext.getTags(self.categories, preds.cpu().numpy())
 
 
     @torch.inference_mode()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json
 from enum import Enum
+from infer.backend_config import TagDefault
 
 
 class MutualExclusivity(Enum):
@@ -135,35 +136,31 @@ class CaptionPreset:
 
 
 class CaptionPresetGroupThreshold:
-    DEFAULT_THRESHOLD       = 0.02
-    DEFAULT_THRESHOLD_MODE  = "fixed"
-    DEFAULT_ONLY_MAX        = True
-
     def __init__(self):
         self.enabled: bool      = False
-        self.threshold: float   = self.DEFAULT_THRESHOLD
-        self.thresholdMode: str = self.DEFAULT_THRESHOLD_MODE
-        self.onlyMax: bool      = self.DEFAULT_ONLY_MAX
+        self.threshold: float   = TagDefault.GROUP_THRESHOLD
+        self.thresholdMode: str = TagDefault.THRESHOLD_MODE
+        self.onlyMax: bool      = TagDefault.GROUP_ONLY_MAX
 
     def toDict(self) -> dict:
         data = {}
 
         if self.enabled:
             data["enabled"] = True
-        if self.threshold != self.DEFAULT_THRESHOLD:
+        if self.threshold != TagDefault.GROUP_THRESHOLD:
             data["threshold"] = self.threshold
-        if self.thresholdMode != self.DEFAULT_THRESHOLD_MODE:
+        if self.thresholdMode != TagDefault.THRESHOLD_MODE:
             data["threshold_mode"] = self.thresholdMode
-        if self.onlyMax != self.DEFAULT_ONLY_MAX:
+        if self.onlyMax != TagDefault.GROUP_ONLY_MAX:
             data["only_max"] = self.onlyMax
 
         return data
 
     def fromDict(self, data: dict):
         self.enabled        = bool(data.get("enabled"))
-        self.threshold      = float(data.get("threshold", self.DEFAULT_THRESHOLD))
-        self.thresholdMode  = str(data.get("threshold_mode", self.DEFAULT_THRESHOLD_MODE))
-        self.onlyMax        = bool(data.get("only_max", self.DEFAULT_ONLY_MAX))
+        self.threshold      = float(data.get("threshold", TagDefault.GROUP_THRESHOLD))
+        self.thresholdMode  = str(data.get("threshold_mode", TagDefault.THRESHOLD_MODE))
+        self.onlyMax        = bool(data.get("only_max", TagDefault.GROUP_ONLY_MAX))
 
 
 class CaptionPresetGroup:

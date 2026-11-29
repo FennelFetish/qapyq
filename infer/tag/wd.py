@@ -11,8 +11,9 @@ from .tag import CategoryBuilder, TagBackend, ThresholdContext, ThresholdMode
 
 
 class WDTag(TagBackend):
-    DEFAULT_GENERAL_THRESH = 0.35
-    DEFAULT_CHAR_THRESH = 0.85
+    DEFAULT_GENERAL_THRESH  = 0.35
+    DEFAULT_CHAR_THRESH     = 0.85
+    MIN_CHAR_THRESH         = 0.15
 
     def __init__(self, config: dict):
         super().__init__()
@@ -48,7 +49,6 @@ class WDTag(TagBackend):
         general = self.categories["general"]
         general.include = bool(sample.get("include_general", True))
         general.mode = ThresholdMode.fromConfig(sample, "threshold", "threshold_mode", self.DEFAULT_GENERAL_THRESH)
-        general.minThreshold = self.MIN_THRESH
 
         character = self.categories["character"]
         character.include = bool(sample.get("include_characters", True))
@@ -59,6 +59,7 @@ class WDTag(TagBackend):
         rating = self.categories["rating"]
         rating.include = bool(sample.get("include_ratings", False))
         rating.onlyMax = True
+        rating.mode = ThresholdMode(0.0, False)
         rating.minThreshold = 0.0
 
 
@@ -85,9 +86,7 @@ class WDTag(TagBackend):
             img = self._loadImage(imgFile)
             preds = self.model.run(self.outputNames, {self.inputName: img})[0][0]
 
-        threshCtx = ThresholdContext(self.categories.tagNames, preds)
-        groups = [threshCtx.getGroupTags(group) for group in self.categories.sortGroups]
-        return self.SEP.join(filter(None, groups))
+        return ThresholdContext.getTags(self.categories, preds)
 
 
 
