@@ -165,19 +165,22 @@ class CaptionGroups(CaptionTab):
         self.ctx.controlUpdated.emit()
         return group
 
-    def removeGroup(self, group):
-        dialog = QtWidgets.QMessageBox(group)
-        dialog.setIcon(QtWidgets.QMessageBox.Icon.Question)
-        dialog.setWindowTitle("Confirm group removal")
-        dialog.setText(f"Remove group: {group.name}")
-        dialog.setStandardButtons(QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No)
-        dialog.setDefaultButton(QtWidgets.QMessageBox.StandardButton.No)
+    def removeGroup(self, group: CaptionControlGroup):
+        if any(group.buttons):
+            dialog = QtWidgets.QMessageBox(group)
+            dialog.setIcon(QtWidgets.QMessageBox.Icon.Question)
+            dialog.setWindowTitle("Confirm group removal")
+            dialog.setText(f"Remove group: {group.name}")
+            dialog.setStandardButtons(QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No)
+            dialog.setDefaultButton(QtWidgets.QMessageBox.StandardButton.No)
 
-        if dialog.exec() == QtWidgets.QMessageBox.StandardButton.Yes:
-            self.groupLayout.removeWidget(group)
-            group.deleteLater()
-            self.filter.updateStatus()
-            self._emitUpdatedApplyRules()
+            if dialog.exec() != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+
+        self.groupLayout.removeWidget(group)
+        group.deleteLater()
+        self.filter.updateStatus()
+        self._emitUpdatedApplyRules()
 
     def removeAllGroups(self):
         for i in reversed(range(self.groupLayout.count())):
@@ -511,7 +514,12 @@ class CaptionControlGroup(QtWidgets.QWidget):
 
     @Slot(str)
     def _addCaptionDrop(self, text: str):
-        if self.addCaption(text):
+        added = False
+        sep = self.groups.ctx.settings.separator
+        for tag in text.split(sep.strip()):
+            added |= self.addCaption(tag.strip())
+
+        if added:
             self.groups._emitUpdatedApplyRules()
 
     @Slot(object)

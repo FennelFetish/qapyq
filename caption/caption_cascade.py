@@ -755,8 +755,8 @@ class RuleChooserWidget(QtWidgets.QWidget):
         self.setLayout(layout)
 
     @staticmethod
-    def _disableWheelEvent(event):
-        pass
+    def _disableWheelEvent(event: QtGui.QWheelEvent):
+        event.ignore()
 
     @Slot()
     def _chooseFile(self):
