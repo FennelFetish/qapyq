@@ -4,7 +4,7 @@ from PySide6 import QtWidgets
 from PySide6.QtCore import Qt, Slot, Signal, QObject, QSignalBlocker, QTimer
 from config import Config
 from lib import qtlib
-
+from infer import precision
 from .embedding import embedding_common as embed
 from .backend_config import (
     BackendDef, BackendTypes, BackendPathModes,
@@ -125,8 +125,8 @@ class BaseSettingsWidget(QtWidgets.QWidget):
         self.setLayout(layout)
 
         self.fromDict({})
-        self.reloadPresetList()
         self._onBackendChanged(self.cboBackend.currentIndex())
+        self.reloadPresetList()
 
     def _buildPaths(self, layout: QtWidgets.QGridLayout, row: int) -> int:
         self.lblPath = QtWidgets.QLabel("Model Path:")
@@ -446,6 +446,16 @@ class CaptionModelSettings(LLMModelSettings):
 
 
 class TagModelSettings(BaseSettingsWidget):
+    PRECISION_TOOLTIP = (
+        "Precision during inference.\n"
+        "- FP16: fast, less VRAM, close to the FP32 reference\n"
+        "- BF16: fast, less VRAM, fallback to FP16 if unsupported\n"
+        "- Auto: uses the majority type from the file\n"
+        "  If FP32: slower, more VRAM, max precision\n"
+        "  Models that are stored in 16-bit are kept as they are.\n"
+        "CPU inference is always FP32. ONNX precision is fixed."
+    )
+
     def __init__(self, configAttr: str, backends: dict[str, BackendDef]):
         super().__init__(configAttr, backends)
 
@@ -471,12 +481,24 @@ class TagModelSettings(BaseSettingsWidget):
         layout.addWidget(self.btnChooseCaptionPreset, row, 6)
 
         row += 1
+        lblPrecision = QtWidgets.QLabel("Precision:")
+        lblPrecision.setToolTip(self.PRECISION_TOOLTIP)
+        layout.addWidget(lblPrecision, row, 0)
+
+        self.cboPrecision = QtWidgets.QComboBox()
+        self.cboPrecision.setToolTip(self.PRECISION_TOOLTIP)
+        self.cboPrecision.addItem("FP16 (recommended)",     precision.Config.FP16)
+        self.cboPrecision.addItem("BF16",                   precision.Config.BF16)
+        self.cboPrecision.addItem("Auto (as stored)",       precision.Config.AUTO)
+        layout.addWidget(self.cboPrecision, row, 1)
+
+        row += 1
         from .tag_settings import TagSettingsWidget
         self.tagSettings = TagSettingsWidget()
         layout.addWidget(self.tagSettings, row, 0, 1, 7)
 
         # Defer expansion - category rows in TagSettingsWidget don't exist yet
-        QTimer.singleShot(0, lambda: self.tagSettings.expand(animate=False))
+        QTimer.singleShot(50, lambda: self.tagSettings.expand(animate=False))
 
     @override
     def _choosePath(self, target: QtWidgets.QLineEdit, altTarget: QtWidgets.QLineEdit | None = None, pathModeOverride=None):
@@ -487,18 +509,24 @@ class TagModelSettings(BaseSettingsWidget):
     def _chooseCaptionPresetPath(self):
         fileFilter = "JSON (*.json)"
         path = self.txtCaptionPresetPath.text() or Config.pathExport
-        path = os.path.join(Config.pathExport, path)
         path, filter = QtWidgets.QFileDialog.getOpenFileName(self, "Load preset", path, fileFilter)
 
         if path:
             path = os.path.abspath(path)
             self.txtCaptionPresetPath.setText(path)
 
+
     @property
     def backendNeedsTagList(self) -> bool:
         """Whether tag names come from a separate CSV file instead of a model folder."""
         backendDef: BackendDef = self.cboBackend.currentData()
         return "csv_tags" in backendDef.features
+
+    @property
+    def backendAllowsPrecision(self) -> bool:
+        """ORT uses the dtypes baked into the graph"""
+        return self.backendType != BackendTypes.ONNX
+
 
     @override
     @Slot(int)
@@ -508,6 +536,9 @@ class TagModelSettings(BaseSettingsWidget):
         enabled = self.backendNeedsTagList
         for w in (self.lblTagListPath, self.txtTagListPath, self.btnChooseTagList):
             w.setEnabled(enabled)
+
+        self.cboPrecision.setEnabled(self.backendAllowsPrecision)
+        self.cboPrecision.setCurrentIndex(0 if self.backendAllowsPrecision else 2)
 
         # Changing a tagging backend resets the sampling config (in contrast to all other settings tabs which keep them),
         # because each backend has different default values. But don't reset after loading the initial preset.
@@ -521,18 +552,28 @@ class TagModelSettings(BaseSettingsWidget):
         self.txtTagListPath.setText(settings.get("csv_path", ""))
         self.txtCaptionPresetPath.setText(settings.get("caption_preset_path", ""))
 
+        if self.backendAllowsPrecision:
+            precisionIndex = self.cboPrecision.findData(settings.get(precision.Config.KEY, precision.Config.DEFAULT))
+            self.cboPrecision.setCurrentIndex(max(precisionIndex, 0))
+
         sampleSettings = settings.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
         self.tagSettings.rebuildCategories(self.cboBackend.currentData())
         self.tagSettings.fromDict(sampleSettings)
 
     @override
     def toDict(self) -> dict:
+        # NOTE: When adding new keys, remember to also handle them in TagPresetWidget.getInferenceConfig
+        # so the model doesn't reload only because default values are missing from old presets.
+
         settings = super().toDict()
 
         if self.backendNeedsTagList:
             settings["csv_path"] = self.txtTagListPath.text()
 
         settings["caption_preset_path"] = self.txtCaptionPresetPath.text()
+
+        if self.backendAllowsPrecision:  # Don't store auto=32bit for ONNX presets
+            settings[precision.Config.KEY] = self.cboPrecision.currentData()
 
         settings[Config.INFER_PRESET_SAMPLECFG_KEY] = self.tagSettings.toDict()
         return settings

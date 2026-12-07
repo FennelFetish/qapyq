@@ -1,12 +1,13 @@
 import numpy as np
-import onnxruntime as ort
 import torch # Not used directly, but required for GPU inference
+import onnxruntime as ort
 from typing_extensions import override
 
 from host.imagecache import ImageFile
 from config import Config
 from lib.csv import ColumnNameCsvLoader
 from infer.devmap import DevMap
+from infer import precision
 from .tag import CategoryBuilder, TagBackend, ThresholdContext, ThresholdMode
 
 
@@ -32,11 +33,14 @@ class WDTag(TagBackend):
         providers = DevMap.getOnnxProviders()
 
         self.model = ort.InferenceSession(config["model_path"], sess_options=sessOpts, providers=providers)
-        _, height, width, _ = self.model.get_inputs()[0].shape
-        self.modelTargetSize = height
+        modelInput = self.model.get_inputs()[0]
 
-        self.inputName = self.model.get_inputs()[0].name
-        self.outputNames = [self.model.get_outputs()[0].name]
+        # The graph's dtypes are fixed, so the precision setting doesn't apply to ONNX backends.
+        self.inputDtype   = precision.Onnx.numpyDtype(modelInput.type)
+        self.imgInputSize = int(modelInput.shape[1])  # BHWC
+
+        self.inputName    = modelInput.name
+        self.outputNames  = [self.model.get_outputs()[0].name]
 
 
     @override
@@ -64,12 +68,18 @@ class WDTag(TagBackend):
 
 
     def _loadImage(self, imgFile: ImageFile) -> np.ndarray:
-        img = self.loadImageSquare(imgFile, self.modelTargetSize)
+        img = self.loadImageSquare(imgFile, self.imgInputSize)
         img = np.expand_dims(img, axis=0)
         return img
 
     def _loadVideo(self, imgFile: ImageFile) -> list[np.ndarray]:
-        return self.loadVideoSquare(imgFile, self.modelTargetSize)
+        return self.loadVideoSquare(imgFile, self.imgInputSize)
+
+
+    def _run(self, batch: np.ndarray) -> np.ndarray:
+        inputs = { self.inputName: batch.astype(self.inputDtype, copy=False) }
+        preds: np.ndarray = self.model.run(self.outputNames, inputs)[0]
+        return preds.astype(np.float32, copy=False)
 
 
     @override
@@ -78,13 +88,12 @@ class WDTag(TagBackend):
 
         if imgFile.isVideo():
             for batch in self._loadVideo(imgFile):
-                predsBatch: np.ndarray = self.model.run(self.outputNames, {self.inputName: batch})[0]
-                predsBatch = predsBatch.mean(axis=0)
+                predsBatch = self._run(batch).mean(axis=0)
                 preds = predsBatch if preds is None else np.maximum(preds, predsBatch, out=preds)
 
         else:
             img = self._loadImage(imgFile)
-            preds = self.model.run(self.outputNames, {self.inputName: img})[0][0]
+            preds = self._run(img)[0]
 
         return ThresholdContext.getTags(self.categories, preds)
 

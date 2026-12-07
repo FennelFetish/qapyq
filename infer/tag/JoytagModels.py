@@ -1,3 +1,11 @@
+# Vendored from JoyTag (https://github.com/fpgaminer/joytag), used by infer/tag/joytag.py.
+#
+# Local modifications:
+# - `scaled_dot_product_attention` is no longer wrapped in the deprecated `torch.backends.cuda.sdp_kernel(enable_math=False)`:
+#   The default dispatch picks the fastest kernel that the operand dtypes support (lines 223 and 877).
+#
+# Everything else is upstream.
+
 import json
 from pathlib import Path
 from typing import Optional
@@ -212,10 +220,9 @@ class FastCLIPAttention2(nn.Module):
 
 		# Performs scale of query_states, attention, and softmax
 		#with torch.backends.cuda.sdp_kernel(enable_math=False):
-		with nn.attention.sdpa_kernel(nn.attention.SDPBackend.FLASH_ATTENTION):
-			x = F.scaled_dot_product_attention(q_states, k_states, v_states)   # (bsz, num_heads, tgt_len, head_dim)
-			x = x.transpose(1, 2).contiguous().view(bsz, tgt_len, embed_dim)   # (bsz, tgt_len, embed_dim)
-		
+		x = F.scaled_dot_product_attention(q_states, k_states, v_states)	# (bsz, num_heads, tgt_len, head_dim)
+		x = x.transpose(1, 2).contiguous().view(bsz, tgt_len, embed_dim)   	# (bsz, tgt_len, embed_dim)
+
 		# Projection
 		x = self.out_proj(x)  # (bsz, tgt_len, out_dim)
 
@@ -867,10 +874,9 @@ class ViTBlock(nn.Module):
 		v_states = qkv_states[2].view(bsz, src_len, self.num_heads, embed_dim // self.num_heads).transpose(1, 2)  # (bsz, num_heads, src_len, embed_dim // num_heads)
 
 		#with torch.backends.cuda.sdp_kernel(enable_math=False):
-		with nn.attention.sdpa_kernel(nn.attention.SDPBackend.FLASH_ATTENTION):
-			out = F.scaled_dot_product_attention(q_states, k_states, v_states)   # (bsz, num_heads, tgt_len, head_dim)
-			out = out.transpose(1, 2).contiguous().view(bsz, src_len, embed_dim)   # (bsz, tgt_len, embed_dim)
-		
+		out = F.scaled_dot_product_attention(q_states, k_states, v_states)  	# (bsz, num_heads, tgt_len, head_dim)
+		out = out.transpose(1, 2).contiguous().view(bsz, src_len, embed_dim)   	# (bsz, tgt_len, embed_dim)
+
 		out = self.out_proj(out)
 
 		out = self.skip_init1(out)

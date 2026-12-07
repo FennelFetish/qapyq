@@ -10,12 +10,12 @@ class DevMap:
         return int(Config.inferDevices[0] or 0) if Config.inferDevices else 0
 
     @classmethod
-    def getTorchDeviceDtype(cls, half=True):
+    def getTorchDeviceDtype(cls, half: bool = True, allowBF16: bool = True):
         import torch
         if torch.cuda.is_available():
             device = torch.device("cuda", cls.getDeviceId())
             if half:
-                if torch.cuda.is_bf16_supported(including_emulation=False):
+                if allowBF16 and torch.cuda.is_bf16_supported(including_emulation=False):
                     dtype = torch.bfloat16
                 else:
                     dtype = torch.float16

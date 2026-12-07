@@ -1,11 +1,12 @@
 import numpy as np
 import torch
-from transformers import AutoModel
+from transformers import AutoConfig, AutoModel, PreTrainedModel
 from typing_extensions import override
 
 from config import Config
 from host.imagecache import ImageFile
 from infer.devmap import DevMap
+from infer import precision
 from .tag import CategoryBuilder, TagBackend, ThresholdContext, ThresholdMode
 
 
@@ -35,23 +36,60 @@ class PixAiTagV1(TagBackend):
     def __init__(self, config: dict):
         super().__init__()
 
-        device, dtype = DevMap.getTorchDeviceDtype()
-        self.device = device
-        self.dtype = dtype
+        half, bf16 = precision.Config.getHalfBf16(config)
+        self.device, dtype = DevMap.getTorchDeviceDtype(half, bf16)
 
-        modelPath = config["model_path"]
-        self.model = AutoModel.from_pretrained(modelPath, trust_remote_code=True, dtype=dtype)
-        self.model.to(device).eval()
+        self.model, self.dtype = self._loadModelMixedPrecision(config["model_path"], self.device, dtype)
+        self.model.to(device=self.device).eval()
 
         modelConfig = self.model.config
-        self.imgInputSize = int(modelConfig.img_size)
-        self.defaultThresholds: dict[str, float] = modelConfig.category_best_threshold or {}
+        self.imgInputSize = int(getattr(modelConfig, "img_size", 1008))
+        self.defaultThresholds: dict[str, float] = getattr(modelConfig, "category_best_threshold", None) or {}
 
         self.categories = self._loadCategories(modelConfig)
         self.setConfig(config)
 
+    @staticmethod
+    def _loadModelMixedPrecision(modelPath: str, device: torch.device, dtype: torch.dtype) -> tuple[PreTrainedModel, torch.dtype]:
+        # Must pass dtype at load time. Casting afterwards with `to(dtype)` would also cast the complex64 RoPE buffer (attn.freqs_cis)
+        # and silently discard the imaginary part of the rotation.
+
+        header = precision.SafetensorsHeader(modelPath)
+        dtype = header.resolveType(device, dtype)
+        print(f"Loading PixAI Tagger v1.0 as {str(dtype).removeprefix('torch.')}")
+
+        if dtype == torch.float32:
+            model = AutoModel.from_pretrained(modelPath, trust_remote_code=True, torch_dtype=dtype)
+            return model, dtype
+
+        modelConfig = AutoConfig.from_pretrained(modelPath, trust_remote_code=True)
+        classRef = (getattr(modelConfig, "auto_map", None) or {}).get("AutoModel", "tagger_pipeline.ViTDetCls")
+
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+        modelClass: type[PreTrainedModel] = get_class_from_dynamic_module(classRef, modelPath)
+
+        # Force 'head' as fp32 in either 16bit mode
+        patcher = precision.KeepFP32Patcher(header)
+        if dtype == torch.float16:
+            # Also force 'head_pool' as fp32 for more stable fp16 inference
+            patcher.mark(modelClass, "_keep_in_fp32_modules", "head", "head_pool")  # This attr applies to FP16
+        else:
+            patcher.mark(modelClass, "_keep_in_fp32_modules_strict", "head")        # This attr applies to BF16
+
+        # The loading will now respect `keep_in_fp32_modules/_strict`. It will upcast these modules to fp32 if the checkpoint's dtype is 16bit.
+        model: PreTrainedModel = modelClass.from_pretrained(modelPath, config=modelConfig, trust_remote_code=True, torch_dtype=dtype)
+
+        patched, unpatched = patcher.registerCastPreHooks(model)
+        if patched:
+            print(f"Loaded modules as float32: {', '.join(patched)}")
+        if unpatched:
+            print(f"Warning: Failed to patch tagging model for mixed precision. Try updating transformers. Unpatched modules: {', '.join(unpatched)}")
+
+        return model, dtype
+
+
     def _loadCategories(self, modelConfig) -> CategoryBuilder:
-        categorySizes: list[tuple[str, int]] = list(modelConfig.tags_split)
+        categorySizes: list[tuple[str, int]] = modelConfig.tags_split
         categories = [cat[0] for cat in categorySizes]
 
         tagNames: list[str] = []
@@ -62,7 +100,7 @@ class PixAiTagV1(TagBackend):
 
         tagCategories: list[int] = []
         for catIndex, (_, count) in enumerate(categorySizes):
-            tagCategories.extend(catIndex for _ in range(count))
+            tagCategories += [catIndex] * count
 
         if len(tagCategories) != len(tagNames):
             raise ValueError(f"Failed to load tagging config: Tag category sizes do not match the tag list")

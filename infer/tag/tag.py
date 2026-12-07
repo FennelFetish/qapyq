@@ -178,7 +178,7 @@ class TagCategory:
 
     def __init__(self, indexes: list[int], mode: ThresholdMode):
         """Precondition: `indexes` are sorted"""
-        self.indexes: np.ndarray = np.asarray(indexes, dtype=np.intp)
+        self.indexes: np.ndarray = np.array(indexes, dtype=np.intp)
 
         try:
             start = indexes[0]
@@ -217,7 +217,7 @@ class CategoryBuilder:
     def __init__(self, categories: Sequence[str], categoryOrder: Sequence[str], tagNames: Sequence[str], tagCategories: Sequence[int]):
         self.categories: tuple[str, ...]        = tuple(categories)
         self.tagCategories: tuple[int, ...]     = tuple(tagCategories)
-        self.tagNames: np.ndarray               = np.asarray(tagNames, dtype=object)
+        self.tagNames: np.ndarray               = np.array(tagNames, dtype=object)
 
         self._tagIndices: dict[str, int]        = {tag: i for i, tag in enumerate(tagNames)}
         self._categoryOrder: tuple[int, ...]    = tuple(categories.index(name) for name in categoryOrder)

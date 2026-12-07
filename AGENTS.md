@@ -357,6 +357,7 @@ shared progress bars. Each task tab implements `getConfirmOps()` (bullets + "nee
   implementation choice, ONNX provider list. Each transformers backend implements
   `static makeDeviceMap(...)` naming its own submodules.
 - `quant.py` — bitsandbytes NF4/INT8 quantization configs.
+- `precision.py` - the 16-bit/32-bit weight dtype policy shared by torch backends.
 - `prompt.py` / `prompt_struct.py` — the prompt editor widget and the conversation format:
   `PromptInfo`, `Conversation`, and `ConversationParser`, whose line format is `--- name` (new prompt),
   `=== name` (new conversation), `>>> text` (assistant prefill), with `?` for hidden and `!` for thinking.
@@ -364,7 +365,7 @@ shared progress bars. Each task tab implements `getConfirmOps()` (bullets + "nee
   `molmo`, `ovis16`, `ovis2`, `ovis25`, `qwen2vl`, `qwen25vl` (also dispatching Qwen3-VL).
 - `tag/` — `tag.py` (base: thresholds, video batching, adaptive thresholding), `wd.py`, `pixai.py`
   (v0.9, ONNX), `pixai_v1.py` (v1.0, transformers/torch), `joytag.py` + `JoytagModels.py`
-  (a **vendored upstream** model definition — not qapyq code).
+  (a **vendored upstream** model definition — not qapyq code, except for the attention backend fix; see the file header).
 - `mask/` — `yolo.py` (detection), `briarmbg.py`, `inspyrenet.py` (segmentation), `llamacpp_detect.py`.
 - `misc/` — `upscale.py` (spandrel, tiled), `vae.py` (diffusers, per-family config), `tokens.py`
   (CLIP tokenizer; cannot be named `tokenize.py` because it shadows the stdlib module).

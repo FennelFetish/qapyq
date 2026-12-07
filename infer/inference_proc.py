@@ -1,7 +1,6 @@
 from __future__ import annotations
 import sys, struct, msgpack, copy, traceback
 from typing import Any, Callable
-from collections import defaultdict
 from PySide6.QtCore import Qt, Slot, Signal, QObject, QThread, QProcess, QProcessEnvironment, QByteArray, QMutex, QMutexLocker
 from host.protocol import Protocol, Service
 from host.host_window import LOCAL_NAME
@@ -105,7 +104,7 @@ class InferenceProcess(QObject):
         self.proc: QProcess = None
         self._ready: bool | None = None
 
-        self.currentConfigs: dict[str, dict] = defaultdict(dict)
+        self.currentConfigs: dict[str, dict] = {}
 
         # Mutex protects proc and config
         self._mutex = QMutex()
@@ -273,18 +272,17 @@ class InferenceProcess(QObject):
             self.stop()
             raise
 
-    def _updateBackend(self, config: dict, configKey: str) -> None:
-        currentConfig: dict = self.currentConfigs[configKey]
-        diff = ( True for k, v in currentConfig.items() if config.get(k) != v )
-        if any(diff):
+    def _updateBackend(self, config: dict, configKey: str):
+        # Remove sampling settings so they are excluded from the comparison below
+        newConfig = copy.deepcopy(config)
+        newConfig.pop(Config.INFER_PRESET_SAMPLECFG_KEY, None)
+
+        currentConfig = self.currentConfigs.get(configKey)
+        if currentConfig is not None and newConfig != currentConfig:
             self.stop(wait=True)
             self.start(wait=True)
 
-        # Remove sampling settings so they are not included in the check above
-        currentConfig = copy.deepcopy(config)
-        if Config.INFER_PRESET_SAMPLECFG_KEY in currentConfig:
-            del currentConfig[Config.INFER_PRESET_SAMPLECFG_KEY]
-        self.currentConfigs[configKey] = currentConfig
+        self.currentConfigs[configKey] = newConfig
 
 
     def clearImageCache(self):

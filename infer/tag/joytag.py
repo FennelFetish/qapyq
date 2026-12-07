@@ -6,6 +6,7 @@ from typing_extensions import override
 
 from host.imagecache import ImageFile
 from config import Config
+from infer import precision
 from infer.devmap import DevMap
 from .JoytagModels import VisionModel
 from .tag import CategoryBuilder, TagBackend, ThresholdContext, ThresholdMode
@@ -15,22 +16,40 @@ class JoyTag(TagBackend):
     CATEGORIES = ("general",)
     DEFAULT_THRESH = 0.4
 
+    MEAN = [0.48145466, 0.4578275,  0.40821073]
+    STD  = [0.26862954, 0.26130258, 0.27577711]
+
+
     def __init__(self, config: dict):
         super().__init__()
 
-        self.device, _ = DevMap.getTorchDeviceDtype()
+        half, bf16 = precision.Config.getHalfBf16(config)
+        self.device, self.dtype = DevMap.getTorchDeviceDtype(half, bf16)
 
         modelDir: str = config["model_path"]
         self.model = VisionModel.load_model(modelDir).to(self.device).eval()
 
+        modelDtype = precision.getModelMajorityDtype(self.model)
+        self.autocastEnabled = (self.dtype != modelDtype)
+
+        self.categories = self._loadCategories(modelDir)
+        self.setConfig(config)
+
+        # Log dtype
+        msg = f"Loaded JoyTag as {str(modelDtype).removeprefix('torch.')}"
+        if self.autocastEnabled:
+            msg += f", autocast to {str(self.dtype).removeprefix('torch.')}"
+        print(msg)
+
+
+    def _loadCategories(self, modelDir: str) -> CategoryBuilder:
         tagsPath = os.path.join(modelDir, "top_tags.txt")
         with open(tagsPath, 'r') as file:
             lines = (self.removeUnderscore(line.strip()) for line in file.readlines())
-            topTags = [line for line in lines if line]
+            topTags = list(filter(None, lines))
 
         tagCategories = [0] * len(topTags)
-        self.categories = CategoryBuilder(self.CATEGORIES, self.CATEGORIES, topTags, tagCategories)
-        self.setConfig(config)
+        return CategoryBuilder(self.CATEGORIES, self.CATEGORIES, topTags, tagCategories)
 
 
     @override
@@ -45,14 +64,14 @@ class JoyTag(TagBackend):
         general.mode = ThresholdMode.fromConfig(sample, "threshold", "threshold_mode", self.DEFAULT_THRESH)
 
 
-    @staticmethod
-    def _prepareTensor(batchMat: np.ndarray) -> torch.Tensor:
+    @classmethod
+    def _prepareTensor(cls, batchMat: np.ndarray) -> torch.Tensor:
         batchMat = batchMat.transpose(0, 3, 1, 2) # BHWC -> BCHW
         batchTensor = torch.tensor(batchMat, dtype=torch.float32)
         batchTensor /= 255.0
 
         for img in batchTensor:
-            functional.normalize(img, mean=[0.48145466, 0.4578275, 0.40821073], std=[0.26862954, 0.26130258, 0.27577711], inplace=True)
+            functional.normalize(img, mean=cls.MEAN, std=cls.STD, inplace=True)
 
         return batchTensor
 
@@ -78,6 +97,7 @@ class JoyTag(TagBackend):
         batchTensor = self._prepareTensor(batchMat)
         batch = { "image": batchTensor.to(self.device) }
 
-        with torch.amp.autocast_mode.autocast(self.device.type, enabled=True):
+        # Autocast keeps LayerNorm and softmax in fp32, which is the only safe 16-bit mode
+        with torch.amp.autocast_mode.autocast(self.device.type, dtype=self.dtype, enabled=self.autocastEnabled):
             predictions: dict[str, torch.Tensor] = self.model(batch)
-            return predictions["tags"].sigmoid()
+        return predictions["tags"].float().sigmoid()

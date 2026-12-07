@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt, Slot
 
 from config import Config
 from caption.caption_preset import CaptionPreset, CaptionPresetGroupThreshold
+from infer import precision
 from .backend_config import TagBackendDef, TagCategoryDef, TagDefault, BackendsTag, backendDefForName
 from .model_settings import ModelSettingsWindow
 from .inference_settings import PresetMenu, LABEL_WIDTH
@@ -351,6 +352,10 @@ class TagPresetWidget(TagSettingsWidget):
 
         preset = self.getSelectedPreset() or {}
         preset = copy.deepcopy(preset)
+
+        # Ensure all keys exist so configs from earlier versions compare equal in InferenceProc.setupTag()
+        if precision.Config.KEY not in preset:
+            preset[precision.Config.KEY] = precision.Config.DEFAULT
 
         sampleCfg = self.toDict()
 
