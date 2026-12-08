@@ -87,7 +87,7 @@ class CaptionBubbles(ReorderWidget):
             tooltip = lambda i: ""
 
         i = -1
-        for i, caption in enumerate(self.text.split(self.separator)):
+        for i, caption in enumerate(self.text.split(self.separator.strip())):
             caption = caption.strip()
 
             if i < len(oldBubbles):

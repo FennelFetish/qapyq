@@ -13,6 +13,7 @@ from infer.prompt_struct import Conversation, PromptUtil
 from lib.template_parser import TemplateVariableParser
 from lib.filelist import DataKeys
 from lib import qtlib, util
+from config import Config
 from .caption_tab import CaptionTab, MultiEditSupport
 from .caption_context import CaptionContext
 
@@ -22,6 +23,13 @@ if TYPE_CHECKING:
 
 CONTENT_CAPTION = "caption"
 CONTENT_TAG     = "tags"
+
+CONTENT_MODES = {
+    "Caption":          (CONTENT_CAPTION,),
+    "Tags":             (CONTENT_TAG,),
+    "Caption, Tags":    (CONTENT_CAPTION, CONTENT_TAG),
+    "Tags, Caption":    (CONTENT_TAG, CONTENT_CAPTION),
+}
 
 
 class ApplyMode(Enum):
@@ -40,6 +48,7 @@ class CaptionGenerate(CaptionTab):
         self._hasRefinedVar = False
 
         self._build()
+        self._initFromConfig()
 
         self.ctx.controlUpdated.connect(self._onControlUpdated)
         self.ctx.captionEdited.connect(self._onCaptionEdited)
@@ -83,10 +92,8 @@ class CaptionGenerate(CaptionTab):
         layout.addWidget(self.cboMode, row, 1)
 
         self.cboCapTag = QtWidgets.QComboBox()
-        self.cboCapTag.addItem(CONTENT_CAPTION.title())
-        self.cboCapTag.addItem(CONTENT_TAG.title())
-        self.cboCapTag.addItem(f"{CONTENT_CAPTION}, {CONTENT_TAG}".title())
-        self.cboCapTag.addItem(f"{CONTENT_TAG}, {CONTENT_CAPTION}".title())
+        for name, content in CONTENT_MODES.items():
+            self.cboCapTag.addItem(name, content)
         layout.addWidget(self.cboCapTag, row, 2)
 
         self.btnGenerate = QtWidgets.QPushButton("Generate")
@@ -96,6 +103,31 @@ class CaptionGenerate(CaptionTab):
         self._updateGenerateButton()
 
         self.setLayout(layout)
+
+
+    def _initFromConfig(self):
+        try:
+            mode = ApplyMode(Config.captionGenerateMode)
+            content = tuple(Config.captionGenerateContent.split(","))
+        except (ValueError, AttributeError):
+            mode = ApplyMode.Append
+            content = CONTENT_MODES["Caption"]
+
+        modeIndex = self.cboMode.findData(mode)
+        self.cboMode.setCurrentIndex(max(modeIndex, 0))
+        self.cboMode.currentIndexChanged.connect(self._onGenerateSettingsChanged)
+
+        contentIndex = next((i for i in range(self.cboCapTag.count()) if self.cboCapTag.itemData(i) == content), 0)
+        self.cboCapTag.setCurrentIndex(contentIndex)
+        self.cboCapTag.currentIndexChanged.connect(self._onGenerateSettingsChanged)
+
+    @Slot()
+    def _onGenerateSettingsChanged(self):
+        mode: ApplyMode = self.cboMode.currentData()
+        Config.captionGenerateMode = mode.value
+
+        content: tuple[str] = self.cboCapTag.currentData()
+        Config.captionGenerateContent = ",".join(content)
 
 
     def getMultiEditSupport(self) -> MultiEditSupport:
@@ -166,7 +198,7 @@ class CaptionGenerate(CaptionTab):
         self.btnGenerate.setText("Abort")
         self.statusBar.showMessage("Starting ...")
 
-        content = self.cboCapTag.currentText().lower().split(", ")
+        content: tuple[str] = self.cboCapTag.currentData()
 
         task = InferenceTask(files, content)
         task.progress.connect(self.onProgress, Qt.ConnectionType.QueuedConnection)
@@ -369,7 +401,7 @@ class InferenceTask(QObject):
     done = Signal(int, int, float)  # num done, num total, time [ms]
     fail = Signal(int, int, str)    # num done, num total, message
 
-    def __init__(self, files: list[str], content: list[str]):
+    def __init__(self, files: list[str], content: tuple[str]):
         super().__init__()
 
         self.files = files

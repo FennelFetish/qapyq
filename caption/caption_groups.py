@@ -166,17 +166,6 @@ class CaptionGroups(CaptionTab):
         return group
 
     def removeGroup(self, group: CaptionControlGroup):
-        if any(group.buttons):
-            dialog = QtWidgets.QMessageBox(group)
-            dialog.setIcon(QtWidgets.QMessageBox.Icon.Question)
-            dialog.setWindowTitle("Confirm group removal")
-            dialog.setText(f"Remove group: {group.name}")
-            dialog.setStandardButtons(QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No)
-            dialog.setDefaultButton(QtWidgets.QMessageBox.StandardButton.No)
-
-            if dialog.exec() != QtWidgets.QMessageBox.StandardButton.Yes:
-                return
-
         self.groupLayout.removeWidget(group)
         group.deleteLater()
         self.filter.updateStatus()
@@ -705,7 +694,7 @@ class GroupMenu(QtWidgets.QMenu):
         actNewGroupAbove = self.addAction("Create Group Above")
         actNewGroupAbove.triggered.connect(lambda: groups.addGroupAt(self.group.index))
 
-        actRemoveGroup = self.addAction("Remove Group")
+        actRemoveGroup = self.addMenu("Remove Group").addAction("Confirm")
         actRemoveGroup.triggered.connect(lambda: groups.removeGroup(self.group))
 
     @Slot()

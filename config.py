@@ -152,6 +152,9 @@ class Config:
     captionCountTokens      = False
     captionShowPreview      = False
 
+    captionGenerateMode     = "append"
+    captionGenerateContent  = "caption"
+
     # Gallery
     galleryThumbnailSize    = 200
     galleryThumbnailThreads = 6
@@ -256,6 +259,8 @@ class Config:
         cls.captionRulesLoadMode  = data.get("caption_rules_load_mode", cls.captionRulesLoadMode)
         cls.captionCountTokens    = bool(data.get("caption_count_tokens", cls.captionCountTokens))
         cls.captionShowPreview    = bool(data.get("caption_show_preview", cls.captionShowPreview))
+        cls.captionGenerateMode   = data.get("caption_generate_mode", cls.captionGenerateMode)
+        cls.captionGenerateContent= data.get("caption_generate_content", cls.captionGenerateContent)
 
         cls.galleryThumbnailSize    = int(data.get("gallery_thumbnail_size", cls.galleryThumbnailSize))
         cls.galleryThumbnailThreads = int(data.get("gallery_thumbnail_threads", cls.galleryThumbnailThreads))
@@ -339,6 +344,8 @@ class Config:
         data["caption_rules_load_mode"]     = cls.captionRulesLoadMode
         data["caption_count_tokens"]        = cls.captionCountTokens
         data["caption_show_preview"]        = cls.captionShowPreview
+        data["caption_generate_mode"]       = cls.captionGenerateMode
+        data["caption_generate_content"]    = cls.captionGenerateContent
 
         data["gallery_thumbnail_size"]      = cls.galleryThumbnailSize
         data["gallery_thumbnail_threads"]   = cls.galleryThumbnailThreads
