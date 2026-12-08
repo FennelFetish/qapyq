@@ -114,7 +114,6 @@ class CaptionContainer(QtWidgets.QWidget):
         self.bubbles = CaptionBubbles(self.ctx, showWeights=False, showRemove=True, editable=False)
         self.bubbles.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.MinimumExpanding)
         self.bubbles.setContentsMargins(4, 4, 4, 4)
-        self.bubbles.setFocusProxy(self)
         self.bubbles.orderChanged.connect(self._onBubbleOrderChanged)
         self.bubbles.remove.connect(self.txtCaption.removeCaption)
         self.bubbles.dropped.connect(self.txtCaption.appendToCaption)

@@ -95,7 +95,6 @@ class CaptionBubbles(ReorderWidget):
                 bubble.index = i
             else:
                 bubble = Bubble(self, i, self.showWeights, self.showRemove, self.editable)
-                bubble.setFocusProxy(self)
                 layout.addWidget(bubble)
                 self.recursiveInstallEventFilter(bubble)
 
@@ -225,7 +224,7 @@ class Bubble(QtWidgets.QFrame):
 
         if showRemove:
             btnRemove = qtlib.BubbleRemoveButton()
-            btnRemove.setFocusProxy(self)
+            btnRemove.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btnRemove.clicked.connect(lambda: self.bubbles.remove.emit(self.index))
             layout.addWidget(btnRemove)
 
