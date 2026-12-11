@@ -238,7 +238,7 @@ class InferenceProcess(QObject):
         self._setup(config, "setup_vae", "VAE")
 
     def setupMasking(self, config: dict):
-        config = self.procCfg.translateConfig(config, ["model_path"])
+        config = self.procCfg.translateConfig(config, ["model_path", "proj_path"])
         self._query({
             "cmd": "setup_masking",
             "config": config
@@ -327,7 +327,7 @@ class InferenceProcess(QObject):
         })
 
     def mask(self, config: dict, classes: list[str], imgPath: str) -> bytes:
-        config = self.procCfg.translateConfig(config, ["model_path"])
+        config = self.procCfg.translateConfig(config, ["model_path", "proj_path"])
         return self._queryKey("mask", {
             "cmd": "mask",
             "config": config,
@@ -336,7 +336,7 @@ class InferenceProcess(QObject):
         })
 
     def maskBoxes(self, config: dict, classes: list[str], imgPath: str) -> list[dict]:
-        config = self.procCfg.translateConfig(config, ["model_path"])
+        config = self.procCfg.translateConfig(config, ["model_path", "proj_path"])
         return self._queryKey("boxes", {
             "cmd": "mask_boxes",
             "config": config,
@@ -345,7 +345,7 @@ class InferenceProcess(QObject):
         })
 
     def getDetectClasses(self, config: dict) -> list[str]:
-        config = self.procCfg.translateConfig(config, ["model_path"])
+        config = self.procCfg.translateConfig(config, ["model_path", "proj_path"])
         return self._queryKey("classes", {
             "cmd": "get_detect_classes",
             "config": config

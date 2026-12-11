@@ -31,7 +31,7 @@ class LlamaCppDetectBackend(LlamaCppVisionBackend):
                 **self.config
             )
 
-            self._printSpeed(t, completion["usage"]["completion_tokens"])
+            self._printStats(t, completion["usage"]["completion_tokens"])
 
             msg = completion["choices"][0]["message"]
             answer: str = msg["content"]

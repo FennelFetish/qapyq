@@ -47,7 +47,7 @@
   - Record masking operations into macros <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide#macro-recording)</sup>
   - VAE-encode images and check their latent representation <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide#vae-reconstruction)</sup>
 
-- **📜 Manual Captioning**: Describe media with text
+- **✒️ Manual Captioning**: Describe media with text
   - Edit captions manually with drag-and-drop support <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#caption-window)</sup>
   - Save multiple captions in per-media JSON files <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#captions-in-text-files-vs-json-files)</sup>
   - Cascading auto-updates from JSON to TXT files with hierarchical templates <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#cascading-updates)</sup>
@@ -57,12 +57,13 @@
   - Colored text highlighting
   - CLIP Token Counter <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#token-counter)</sup>
 
-- **📃 Auto-Captioning**: Generate or transform tags and prose
+- **📜 Auto-Captioning**: Generate or transform tags and prose
   - Automated captioning with support for grounding <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Tips-and-Workflows#grounding)</sup>
   - Dynamic prompts with templates and text transformations <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#templates)</sup>
   - Multi-turn conversations with prefilled responses <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#prompts-and-conversations)</sup>
   - Configure tag generation thresholds per group <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#tag-generation-overrides)</sup>
   - Tag grouping, merging, sorting, filtering and replacement rules <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#rules)</sup>
+  - Flag common issues in captions for manual inspection <sup>[?](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#sidechain-output-only)</sup>
   - Further refinement with LLMs
 
 - **📐 Stats/Filters**: Summarize your data and get an overview
@@ -111,6 +112,7 @@ Find more specialized finetuned models on [huggingface.co](https://huggingface.c
   - [Ovis1.6](https://huggingface.co/AIDC-AI/Ovis1.6-Gemma2-9B), [Ovis2](https://huggingface.co/collections/AIDC-AI/ovis2-67ab36c7e497429034874464), [Ovis2.5](https://huggingface.co/collections/AIDC-AI/ovis25-689ec1474633b2aab8809335)
   - [Qwen2-VL](https://huggingface.co/collections/Qwen/qwen2-vl-66cee7455501d7126940800d), [Qwen2.5-VL](https://huggingface.co/collections/Qwen/qwen25-vl-6795ffac22b334a837c0f9a5), [Qwen3-VL](https://huggingface.co/collections/Qwen/qwen3-vl) 🎦 (Instruct/Thinking)
   - [Qwen3.5 (GGUF)](https://huggingface.co/collections/unsloth/qwen35), [Qwen3.6 (GGUF)](https://huggingface.co/collections/unsloth/qwen36) 🎦
+  - [Qwen3.8 27B (GGUF)](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF), [Qwen4 (GGUF)](https://huggingface.co/collections/unsloth/qwen4) 🎦 (multi-token prediction included)
   - Possibly other models in GGUF format with embedded chat template, or separate jinja template file.
 
 - **LLM**<br>

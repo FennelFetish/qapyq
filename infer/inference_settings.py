@@ -260,6 +260,11 @@ class InferencePresetWidget(InferenceSettingsWidget):
     def getSelectedPresetName(self) -> str:
         return self.preset.currentText()
 
+    def getSelectedPreset(self) -> dict | None:
+        presets: dict = getattr(Config, self.configAttr)
+        return presets.get(self.preset.currentText())
+
+
     @Slot()
     def showModelSettings(self):
         ModelSettingsWindow.openInstance(self, self.configAttr, self.preset.currentText())
@@ -305,28 +310,18 @@ class InferencePresetWidget(InferenceSettingsWidget):
 
     @Slot()
     def loadFromConfig(self):
-        empty = {}
-        presets: dict  = getattr(Config, self.configAttr, empty)
-        preset: dict   = presets.get(self.preset.currentText(), empty)
-        settings: dict = preset.get(Config.INFER_PRESET_SAMPLECFG_KEY, empty)
+        preset = self.getSelectedPreset() or {}
+        settings: dict = preset.get(Config.INFER_PRESET_SAMPLECFG_KEY) or {}
 
         self.updateFields(backendDefForName(self.backends, preset["backend"]))
         self.fromDict(settings)
 
     @Slot()
     def saveToConfig(self):
-        presets: dict = getattr(Config, self.configAttr)
-        preset: dict | None = presets.get(self.preset.currentText())
+        preset = self.getSelectedPreset()
         if preset is not None:
             preset[Config.INFER_PRESET_SAMPLECFG_KEY] = self.toDict()
 
-
-    def getInferenceConfig(self):
-        presets: dict = getattr(Config, self.configAttr)
-        preset: dict = presets.get(self.preset.currentText(), {})
-        preset = copy.deepcopy(preset)
-        preset[Config.INFER_PRESET_SAMPLECFG_KEY] = self.toDict()
-        return preset
 
     def getRemoteInferenceConfig(self) -> RemoteInferenceConfig:
         presetName = self.preset.currentText()
@@ -335,16 +330,17 @@ class InferencePresetWidget(InferenceSettingsWidget):
 
 
 class RemoteInferenceConfig:
-    def __init__(self, configAttr: str, presetName: str, inferConfig: dict):
+    def __init__(self, configAttr: str, presetName: str, sampleConfig: dict):
         presets: dict = getattr(Config, configAttr)
 
         self.defaultConfig: dict = copy.deepcopy( presets.get(presetName, {}) )
-        self.defaultConfig[Config.INFER_PRESET_SAMPLECFG_KEY] = inferConfig
+        self.defaultConfig[Config.INFER_PRESET_SAMPLECFG_KEY] = sampleConfig
+        self._ensureKeys(self.defaultConfig)
 
-        self.hostConfigs = self._loadHostConfigs(presets, presetName, inferConfig)
+        self.hostConfigs = self._loadHostConfigs(presets, presetName, sampleConfig)
 
-    @staticmethod
-    def _loadHostConfigs(presets: dict, presetName: str, inferConfig: dict) -> dict[str, tuple[str, dict]]:
+    @classmethod
+    def _loadHostConfigs(cls, presets: dict, presetName: str, sampleConfig: dict) -> dict[str, tuple[str, dict]]:
         import re
         pattern = re.compile(rf"{presetName}\s*\[(.+)\]")
         hostConfigs = dict[str, tuple[str, dict]]()
@@ -353,10 +349,19 @@ class RemoteInferenceConfig:
             if match := pattern.match(name):
                 hostName = match.group(1)
                 cfg = copy.deepcopy(cfg)
-                cfg[Config.INFER_PRESET_SAMPLECFG_KEY] = inferConfig
+                cfg[Config.INFER_PRESET_SAMPLECFG_KEY] = sampleConfig
+                cls._ensureKeys(cfg)
                 hostConfigs[hostName.strip()] = (name, cfg)
 
         return hostConfigs
+
+    @staticmethod
+    def _ensureKeys(config: dict):
+        # Ensure all keys exist so configs from earlier versions compare equal in InferenceProc.setup*()
+        if "moe_cpu_layers" not in config:
+            config["moe_cpu_layers"] = 0
+        if "draft_tokens" not in config:
+            config["draft_tokens"] = 0
 
     def getHostConfig(self, hostName: str) -> dict:
         if configEntry := self.hostConfigs.get(hostName):

@@ -1,5 +1,5 @@
-import os, math, time
-from typing import Callable, Any
+import os, math, time, struct
+from typing import Any, BinaryIO, Callable
 from typing_extensions import override
 from llama_cpp import Llama, llama_chat_format
 from llama_cpp.llama_cpp import llama_flash_attn_type
@@ -11,6 +11,101 @@ from infer.prompt_struct import Conversation
 from infer.devmap import DevMap
 from config import Config
 
+# NOTE: Things to verify when upgrading llama-cpp-python:
+# - Patching of the chat handler factory with EnableThinkingFormatter still works and is necessary
+# - EnableThinkingFormatter.createJinjaChatHandler matches the implementation in Llama.__init__
+# - LlamaCppVisionBackend._getImage is compatible with the wrapped MTMDBaseHandler._load_image
+# - LlamaCppVisionBackend._createPrefillWrapper still works and is necessary
+
+
+GPU_LAYERS_AUTO = -1
+GPU_LAYERS_ALL  = -2
+
+
+class GgufHeader:
+    # https://github.com/ggerganov/ggml/blob/master/docs/gguf.md
+    MAGIC = int.from_bytes(b"GGUF", "little")
+    TYPES = {
+        0:  ("<B", 1),  # uint8
+        1:  ("<b", 1),  # int8
+        2:  ("<H", 2),  # uint16
+        3:  ("<h", 2),  # int16
+        4:  ("<I", 4),  # uint32
+        5:  ("<i", 4),  # int32
+        6:  ("<f", 4),  # float32
+        7:  ("<B", 1),  # bool
+        # 8: string UTF-8
+        # 9: array
+        10: ("<Q", 8),  # uint64
+        11: ("<q", 8),  # int64
+        12: ("<d", 8),  # float64
+    }
+
+    def __init__(self, modelPath: str, *readKeys: str):
+        self.readKeys: dict[bytes, str] = {k.encode(): k for k in readKeys}
+        self.values: dict[str, Any] = {}
+
+        assert self.readKeys
+
+        try:
+            with open(modelPath, "rb", buffering=16384) as file:
+                self._parseHeader(file)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            print("Warning: Error while reading GGUF header. Assuming default values.")
+
+    def _parseHeader(self, file: BinaryIO):
+        magic, version, tensorCount, metaCount = struct.unpack("<IIQQ", file.read(24))
+        if magic != self.MAGIC:
+            raise RuntimeError("Not a GGUF file")
+
+        for _ in range(min(metaCount, 1024)):
+            metaKey  = self.readStr(file).split(b".")[-1]
+            metaType = struct.unpack("<I", file.read(4))[0]
+
+            if keyStr := self.readKeys.pop(metaKey, None):
+                self.values[keyStr] = self.readVal(file, metaType)
+                if not self.readKeys:
+                    return
+            else:
+                self.skipVal(file, metaType)
+
+    @staticmethod
+    def readStr(file: BinaryIO) -> bytes:
+        length = struct.unpack("<Q", file.read(8))[0]
+        return file.read(length)
+
+    @classmethod
+    def readVal(cls, file: BinaryIO, t: int) -> Any:
+        if structLen := cls.TYPES.get(t):
+            return struct.unpack(structLen[0], file.read(structLen[1]))[0]
+        elif t == 8:  # string
+            return cls.readStr(file).decode("utf-8", "replace")
+        elif t == 9:  # array: ignore
+            cls.skipVal(file, t)
+            return None
+        else:
+            raise ValueError(f"Unknown GGUF data type: {t}")
+
+    @classmethod
+    def skipVal(cls, file: BinaryIO, t: int):
+        if structLen := cls.TYPES.get(t):
+            file.seek(structLen[1], 1)
+        elif t == 8:  # string
+            cls.readStr(file)
+        elif t == 9:  # array
+            tArr, length = struct.unpack("<IQ", file.read(12))
+            if eleLen := cls.TYPES.get(tArr):
+                file.seek(length * eleLen[1], 1)
+            elif tArr == 8:  # Array of strings
+                for _ in range(length): cls.readStr(file)
+            elif tArr == 9:  # Arrays can be nested
+                for _ in range(length): cls.skipVal(file, tArr)
+        else:
+            raise ValueError(f"Unknown GGUF data type: {t}")
+
+
 
 def readChatTemplateFromFile(path: str) -> str:
     path = os.path.abspath(path)
@@ -19,57 +114,77 @@ def readChatTemplateFromFile(path: str) -> str:
         return file.read()
 
 
-# https://github.com/ggerganov/ggml/blob/master/docs/gguf.md
-def readGgufLayers(modelPath: str) -> int:
-    with open(modelPath, 'rb') as file:
-        data = file.read(8192)
-    if not data.startswith(b'GGUF'):
-        return 0
-
-    key = b'.block_count'
-    pos = data.find(key)
-    if pos < 0:
-        return 0
-    pos += len(key)
-
-    fieldType = int.from_bytes(data[pos:pos+4], "little")
-    match fieldType:
-        case 0: fieldLen, fieldSigned = 1, False
-        case 1: fieldLen, fieldSigned = 1, True
-        case 2: fieldLen, fieldSigned = 2, False
-        case 3: fieldLen, fieldSigned = 2, True
-        case 4: fieldLen, fieldSigned = 4, False
-        case 5: fieldLen, fieldSigned = 4, True
-        case 10: fieldLen, fieldSigned = 8, False
-        case 11: fieldLen, fieldSigned = 8, True
-        case _: fieldLen, fieldSigned = 0, False
-
-    pos += 4
-    return int.from_bytes(data[pos:pos+fieldLen], "little", signed=fieldSigned)
+def getPhysicalCpuCount() -> int:
+    try:
+        count = len(os.sched_getaffinity(0))
+    except Exception:
+        count = os.cpu_count() or 0
+    return max(4, math.ceil(count / 2))  # Assume minimum 4 physical cores
 
 
 
 class LlamaCppBackend(InferenceBackend):
-    TPS_PERIOD    = 20
-    TPS_EMA_ALPHA = 2 / (TPS_PERIOD + 1)
+    class TpsStats:
+        TPS_PERIOD    = 20
+        TPS_EMA_ALPHA = 2 / (TPS_PERIOD + 1)
 
-    def __init__(self, config: dict, **kwargs):
+        def __init__(self):
+            self.values: list[float] = []
+            self.ema: float = -1.0
+
+        def addTps(self, tps: float) -> float:
+            if self.ema > 0:
+                self.ema = (tps * self.TPS_EMA_ALPHA) + (self.ema * (1.0 - self.TPS_EMA_ALPHA))
+                avg = self.ema
+            else:
+                self.values.append(tps)
+                avg = sum(self.values) / len(self.values)
+
+                if len(self.values) >= self.TPS_PERIOD:
+                    self.ema = max(avg, 0.0001)
+
+            return avg
+
+
+    class MTPStats:
+        def __init__(self):
+            self.tokensAccepted: int = 0
+            self.tokensVerified: int = 0
+
+
+    def __init__(self, config: dict, chatTemplate: str = "", **kwargs):
         self._supportsSystemPrompt = True
+        self._supportsThinking = True
 
-        self._tpsValues = list[float]()
-        self._tpsEMA: float = -1
+        self._tpsStats = self.TpsStats()
+        self._mtpStats = None
 
-        deviceId = DevMap.getDeviceId()
-        flashAttn = DevMap.isFlashAttentionAvailable()
-        flashAttnType = llama_flash_attn_type.LLAMA_FLASH_ATTN_TYPE_ENABLED if flashAttn else llama_flash_attn_type.LLAMA_FLASH_ATTN_TYPE_DISABLED
+        modelPath = config["model_path"]
+
+        if draftTokens := int(config.get("draft_tokens", 0)):
+            header = GgufHeader(modelPath, "block_count", "nextn_predict_layers")
+            mtpLayers = int(header.values.get("nextn_predict_layers", 0))
+            kwargs["speculative"] = self._initSpeculative(draftTokens, mtpLayers)  # Earlier versions don't have the 'speculative' arg: Pass via kwargs
+        else:
+            header = GgufHeader(modelPath, "block_count")
+
+        deviceId  = DevMap.getDeviceId()
+        batchSize = int(config.get("batch_size", 512))
+        numLayers = int(header.values.get("block_count", 0))
+
+        flashAttnType = llama_flash_attn_type.LLAMA_FLASH_ATTN_TYPE_ENABLED if DevMap.isFlashAttentionAvailable() \
+                   else llama_flash_attn_type.LLAMA_FLASH_ATTN_TYPE_DISABLED
 
         self.llm = Llama(
-            model_path          = config.get("model_path"),
+            model_path          = modelPath,
             main_gpu            = deviceId,
-            n_gpu_layers        = self._getNumGpuLayers(config, deviceId),
-            n_ctx               = config.get("ctx_length", 8192),  # must be large enough to accommodate the image embeddings
-            n_batch             = config.get("batch_size", 512),
-            n_threads           = config.get("num_threads", 11),
+            n_gpu_layers        = self._getNumGpuLayers(config, numLayers, deviceId),
+            n_cpu_moe           = int(config.get("moe_cpu_layers", 0)),
+            n_ctx               = int(config.get("ctx_length", 8192)),  # must be large enough to accommodate the image embeddings
+            n_batch             = batchSize,
+            n_ubatch            = batchSize,
+            n_threads           = int(config.get("num_threads", 11)),
+            n_threads_batch     = getPhysicalCpuCount(),
             flash_attn_type     = flashAttnType,
             seed                = self.randomSeed(),
             ctx_checkpoints     = 0,  # no branches in conversations, speedup
@@ -77,20 +192,61 @@ class LlamaCppBackend(InferenceBackend):
             **kwargs
         )
 
+        # Only pass 'chatTemplate' for non-multimodal. Chat handler must be ready before calling setConfig() via super().__init__
+        # so _supportsThinking reflects the capability of the actual chat handler.
+        if chatTemplate:
+            self.llm.chat_handler = EnableThinkingFormatter.createJinjaChatHandler(self.llm, chatTemplate)
+
         super().__init__(config)
+
+
+    def _initSpeculative(self, draftTokens: int, mtpLayers: int):
+        if mtpLayers <= 0:
+            print(f"Warning: Speculative decoding requested with {draftTokens} draft tokens but no MTP layers found in the GGUF file")
+        else:
+            try:
+                from llama_cpp.llama_speculative import SpecConfig, SpeculativeType
+                print(f"Using speculative decoding with {draftTokens} draft tokens")
+                self._mtpStats = self.MTPStats()
+                return SpecConfig(spec_type=SpeculativeType.DRAFT_MTP, draft_n_max=draftTokens)
+
+            except ImportError:
+                print(f"Warning: Speculative decoding requested with {draftTokens} draft tokens but the installed llama-cpp-python version lacks MTP support. " \
+                       "Please run setup.sh/setup.bat to update llama-cpp-python.")
+
+        print(f"Warning: Loading without MTP")
+        return None
+
+    @staticmethod
+    def _getNumGpuLayers(config: dict, numLayers: int, deviceId: int) -> int:
+        if numLayers == 0:
+            print("Failed to read number of layers from GGUF file. Fallback to automatic allocation.")
+            return GPU_LAYERS_AUTO
+
+        gpuLayersPercent = int(config.get("gpu_layers", 100))
+        if gpuLayersPercent < 0:
+            gpuLayersPercent = 100
+
+        numGpuLayers = math.ceil((gpuLayersPercent / 100) * numLayers)
+        print(f"Total GGUF layers: {numLayers}, GPU: {numGpuLayers} ({gpuLayersPercent}% on device {deviceId}), CPU: {numLayers-numGpuLayers}")
+        return numGpuLayers if gpuLayersPercent < 100 else GPU_LAYERS_ALL
 
 
     @classmethod
     def createWithFormatOverride(cls, config: dict) -> 'LlamaCppBackend':
+        # Patch the library's chat handler closure before instantiating Llama,
+        # so every handler created with 'Jinja2ChatFormatter' receives an "enable_thinking" attribute.
+        # This is only needed for the non-multimodal path since that doesn't forward kwargs to the formatter.
+        EnableThinkingFormatter.patchChatHandlerFactory()
+
         if chatFormatOverride := config.get("chat_format"):
             if os.sep in chatFormatOverride:
-                backend = cls(config)
                 chatTemplate = readChatTemplateFromFile(chatFormatOverride)
-                backend.llm.chat_handler = JinjaChatFormatter.createChatHandler(backend.llm, chatTemplate)
+                backend = cls(config, chatTemplate)
             else:
                 chatFormatOverride = chatFormatOverride.strip()
                 print(f"Chat format override: '{chatFormatOverride}'")
-                backend = cls(config, chat_format=chatFormatOverride)
+                backend = cls(config, chat_format=chatFormatOverride)  # TODO: This takes string names while LlamaCppVisionBackend takes class names
         else:
             backend = cls(config)
 
@@ -108,13 +264,16 @@ class LlamaCppBackend(InferenceBackend):
         self.setThinking(enableThinking)
 
     def setThinking(self, enabled: bool):
+        if not self._supportsThinking:
+            return
+
         chatHandler = (
             self.llm.chat_handler
             or self.llm._chat_handlers.get(self.llm.chat_format)
             or llama_chat_format.get_chat_completion_handler(self.llm.chat_format)
         )
 
-        # Must set both, 'enable_thinking' and 'extraTemplateArgs["enable_thinking"]'
+        # Must set both, 'enable_thinking' and 'extra_template_arguments["enable_thinking"]'
         # because some MTMDChatHandler subclasses don't update the dict on __call__().
         thinkSet = False
         if hasattr(chatHandler, "enable_thinking"):
@@ -126,38 +285,23 @@ class LlamaCppBackend(InferenceBackend):
             extraTemplateArgs["enable_thinking"] = enabled
             thinkSet = True
 
-        if enabled and not thinkSet:
-            print("Warning: Thinking is enabled but chat handler has no 'enable_thinking' or 'extra_template_arguments' attribute")
+        if not thinkSet:
+            print("Warning: Chat handler has no 'enable_thinking' or 'extra_template_arguments' attribute. Cannot set thinking mode.")
+            self._supportsThinking = False
 
 
-    @staticmethod
-    def _getNumGpuLayers(config: dict, deviceId: int) -> int:
-        gpuLayersPercent = config.get("gpu_layers", 100)
-        if gpuLayersPercent < 0:
-            gpuLayersPercent = 100
-
-        numLayers = readGgufLayers(config.get("model_path"))
-        if numLayers == 0:
-            print("Failed to read number of layers from GGUF file. Fallback to automatic allocation.")
-            return -1  # -1 is auto, -2 would be all
-
-        numGpuLayers = math.ceil((gpuLayersPercent / 100) * numLayers)
-        print(f"Total GGUF layers: {numLayers}, GPU: {numGpuLayers} ({gpuLayersPercent}% on device {deviceId}), CPU: {numLayers-numGpuLayers}")
-        return numGpuLayers
-
-
-    def caption(self, imgFile: ImageFile, prompts: list[Conversation], systemPrompt=None) -> dict[str, str]:
+    def caption(self, imgFile: ImageFile, prompts: list[Conversation], systemPrompt: str | None = None) -> dict[str, str]:
         raise NotImplementedError()
 
 
-    def answer(self, prompts: list[Conversation], systemPrompt=None) -> dict[str, str]:
+    def answer(self, prompts: list[Conversation], systemPrompt: str | None = None) -> dict[str, str]:
         def getUserContent(prompt: str, index: int):
             return prompt.strip()
 
         return self._tryAnswer(getUserContent, prompts, systemPrompt)
 
 
-    def _tryAnswer(self, userContentFunc: Callable, prompts: list[Conversation], systemPrompt) -> dict[str, str]:
+    def _tryAnswer(self, userContentFunc: Callable, prompts: list[Conversation], systemPrompt: str | None) -> dict[str, str]:
         if self._supportsSystemPrompt:
             try:
                 return self._answer(userContentFunc, prompts, systemPrompt)
@@ -169,17 +313,21 @@ class LlamaCppBackend(InferenceBackend):
                 else:
                     raise
 
-        prompts = self.mergeSystemPrompt(prompts, systemPrompt)
+        if systemPrompt:
+            prompts = self.mergeSystemPrompt(prompts, systemPrompt)
         return self._answer(userContentFunc, prompts, None)
 
 
     def _answer(self, userContentFunc: Callable, prompts: list[Conversation], systemPrompt: str | None) -> dict[str, str]:
-        answers = {}
+        answers: dict[str, str] = {}
+
+        if systemPrompt:
+            systemPrompt = systemPrompt.strip()
 
         for conversation in prompts:
-            messages = []
+            messages: list[dict] = []
             if systemPrompt:
-                messages.append( {"role": "system", "content": systemPrompt.strip()} )
+                messages.append( {"role": "system", "content": systemPrompt} )
 
             for i, prompt in enumerate(conversation):
                 messages.append( {"role": "user", "content": userContentFunc(prompt.prompt, i)} )
@@ -194,19 +342,25 @@ class LlamaCppBackend(InferenceBackend):
                     messages,
                     stop=self.stop,
                     seed=self.randomSeed(),
+                    assistant_prefill=bool(prompt.prefill),
                     **self.config
                 )
 
-                self._printSpeed(t, completion["usage"]["completion_tokens"])
+                self._printStats(t, completion["usage"]["completion_tokens"])
 
                 msg = completion["choices"][0]["message"]
                 answer: str = msg["content"]
 
                 if prompt.prefill:
-                    answer = prompt.prefill + answer.rstrip()
+                    assert messages[-1]["role"] == "assistant"
+                    messages.pop()
+
+                    answer = answer.strip() if prompt.prefill[-1].isspace() else answer.rstrip()
+                    answer = prompt.prefill + answer
                 else:
                     answer = answer.strip()
 
+                # Store answer in history without reasoning to clear context. This matches the Qwen3VL backend.
                 answer = self.stripReasoning(answer)
                 messages.append( {"role": msg["role"], "content": answer} )
                 answers[prompt.name] = answer
@@ -214,21 +368,25 @@ class LlamaCppBackend(InferenceBackend):
         return answers
 
 
-    def _printSpeed(self, startTime: int, numTokens: int):
+    def _printStats(self, startTime: int, numTokens: int):
         t = (time.monotonic_ns() - startTime) / 1_000_000.0
         tps = 1000 * numTokens / t
+        avg = self._tpsStats.addTps(tps)
 
-        if self._tpsEMA > 0:
-            self._tpsEMA = (tps * self.TPS_EMA_ALPHA) + (self._tpsEMA * (1.0 - self.TPS_EMA_ALPHA))
-            avg = self._tpsEMA
-        else:
-            self._tpsValues.append(tps)
-            avg = sum(self._tpsValues) / len(self._tpsValues)
+        acceptText = ""
+        if (mtpStats := self._mtpStats) is not None:
+            stats = self.llm.last_speculative_stats
+            #print(f"Sustained: {stats['sustained_tokens_per_second']:.02f} tok/s")
+            mtpStats.tokensAccepted += stats["accepted"]
+            mtpStats.tokensVerified += stats["verified"]
 
-            if len(self._tpsValues) >= self.TPS_PERIOD:
-                self._tpsEMA = max(avg, 0.0001)
+            try:
+                acceptRate = 100 * mtpStats.tokensAccepted / mtpStats.tokensVerified
+                acceptText = f" @ {acceptRate:.02f}% acceptance"
+            except ZeroDivisionError:
+                pass
 
-        print(f"Generated {numTokens} tokens in {t:.02f} ms (effective {tps:.02f} tok/s, smooth {avg:.02f} tok/s)")
+        print(f"Generated {numTokens} tokens in {t:.02f} ms (effective {tps:.02f} tok/s, smooth {avg:.02f} tok/s{acceptText})")
 
 
 
@@ -246,12 +404,11 @@ class LlamaCppVisionBackend(LlamaCppBackend):
                 chatHandlerType = chatFormatOverride
 
         if jinjaFile:
-            chatTemplate = readChatTemplateFromFile(jinjaFile)
-            chatHandlerArgs["chat_template_override"] = chatTemplate
-            chatHandler = self._createChatHandler(config, chatHandlerType, chatHandlerArgs)
-            chatHandler._chat_format_parser_tags = [tag for tag in GenericMTMDChatHandler.KNOWN_MEDIA_TAGS if tag in chatTemplate]
-        else:
-            chatHandler = self._createChatHandler(config, chatHandlerType, chatHandlerArgs)
+            # The named chat handlers generally don't update '_chat_format_parser_tags' like 'GenericMTMDChatHandler._ensure_chat_template()' does.
+            # So when overriding the template of other classes, the custom template must render URLs, not media tags.
+            chatHandlerArgs["chat_template_override"] = readChatTemplateFromFile(jinjaFile)
+
+        chatHandler = self._createChatHandler(config, chatHandlerType, chatHandlerArgs)
 
         # Bypass re-encoding of images
         self._imgBytes: dict[str, bytes] = {}
@@ -264,12 +421,6 @@ class LlamaCppVisionBackend(LlamaCppBackend):
 
         super().__init__(config, chat_handler=chatHandler)
         self.stop += ["USER:", "ASSISTANT:"]
-
-        # Workaround: GenericMTMDChatHandler doesn't update the chat template after loading from model
-        if not jinjaFile and isinstance(chatHandler, GenericMTMDChatHandler):
-            chatHandler.chat_format = None
-            chatHandler._resolve_chat_format(self.llm)
-            chatHandler._change_chat_template(chatHandler.chat_format)
 
 
     def _createChatHandler(self, config: dict, chatHandlerType: type[MTMDChatHandler] | str | None, args: dict) -> MTMDChatHandler:
@@ -307,7 +458,7 @@ class LlamaCppVisionBackend(LlamaCppBackend):
 
 
     @override
-    def caption(self, imgFile: ImageFile, prompts: list[Conversation], systemPrompt=None) -> dict[str, str]:
+    def caption(self, imgFile: ImageFile, prompts: list[Conversation], systemPrompt: str | None = None) -> dict[str, str]:
         try:
             self._imgBytes = self._loadMedia(imgFile)
             return self._tryAnswer(self._getUserContent, prompts, systemPrompt)
@@ -335,9 +486,8 @@ class LlamaCppVisionBackend(LlamaCppBackend):
         if index != 0:
             return prompt.strip()
 
-        content = [{"type": "text", "text": prompt.strip()}]
-        for url in self._imgBytes:
-            content.append({"type": "image_url", "image_url": url})
+        content = [{"type": "image_url", "image_url": url} for url in self._imgBytes]
+        content.append({"type": "text", "text": prompt.strip()})
         return content
 
 
@@ -367,28 +517,48 @@ class LlamaCppVisionBackend(LlamaCppBackend):
         return renderAndReplaceMedia
 
 
+class EnableThinkingFormatter:
+    """Adds an `enable_thinking` attribute to the chat handler closure which is then modified in `LlamaCppBackend.setThinking()`.
 
-class JinjaChatFormatter(llama_chat_format.Jinja2ChatFormatter):
-    "Adds an enable_thinking attribute to the returned chat handler closure which is then modified in LlamaCppBackend.setThinking()"
+    When creating the Llama instance without special arguments, the library creates a `llama_chat_format.Jinja2ChatFormatter` for embedded templates.
+    Its `to_chat_handler()` method uses `chat_formatter_to_chat_completion_handler()` to create a chat handler closure.
+    This handler does not have the `enable_thinking` attribute and does not forward kwargs, hence we patch the factory function and wrap the handler in a proxy.
+    """
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._func = None
+    ORIG_FACTORY = llama_chat_format.chat_formatter_to_chat_completion_handler
 
-    @override
+    ATTR_ENABLE_THINKING = "enable_thinking"
+    ATTR_QAPYQ_PATCHED   = "__qapyq_patched"
+
+    def __init__(self, formatter: llama_chat_format.Jinja2ChatFormatter):
+        self._formatter = formatter
+        self.handler: Callable | None = None
+
     def __call__(self, *args, **kwargs):
-        kwargs["enable_thinking"] = getattr(self._func, "enable_thinking", False) if self._func else False
-        return super().__call__(*args, **kwargs)
-
-    @override
-    def to_chat_handler(self):
-        self._func = super().to_chat_handler()
-        setattr(self._func, "enable_thinking", False)
-        return self._func
+        enabled = getattr(self.handler, self.ATTR_ENABLE_THINKING, None)
+        if enabled is not None:
+            kwargs[self.ATTR_ENABLE_THINKING] = enabled
+        return self._formatter(*args, **kwargs)
 
     @classmethod
-    def createChatHandler(cls, llm: Llama, template: str):
-        # From Llama.__init__()
+    def patchChatHandlerFactory(cls):
+        def wrapWithThinking(chatFormatter):
+            if not isinstance(chatFormatter, llama_chat_format.Jinja2ChatFormatter):
+                return cls.ORIG_FACTORY(chatFormatter)
+
+            proxy = cls(chatFormatter)
+            handler = cls.ORIG_FACTORY(proxy)
+            proxy.handler = handler
+            setattr(handler, cls.ATTR_ENABLE_THINKING, None)
+            return handler
+
+        if not getattr(llama_chat_format.chat_formatter_to_chat_completion_handler, cls.ATTR_QAPYQ_PATCHED, False):
+            setattr(wrapWithThinking, cls.ATTR_QAPYQ_PATCHED, True)
+            llama_chat_format.chat_formatter_to_chat_completion_handler = wrapWithThinking
+
+    @classmethod
+    def createJinjaChatHandler(cls, llm: Llama, template: str):
+        # From llama.py:979 in Llama.__init__()
         eos_token_id = llm.token_eos()
         bos_token_id = llm.token_bos()
         eot_token_id = llm.token_eot()
@@ -424,37 +594,10 @@ class JinjaChatFormatter(llama_chat_format.Jinja2ChatFormatter):
         if not stop_token_ids:
             stop_token_ids = None
 
-        return cls(
+        return llama_chat_format.Jinja2ChatFormatter(
             template=template,
             eos_token=eos_token,
             bos_token=bos_token,
             stop_token_ids=stop_token_ids,
             special_tokens_map=special_tokens_map,
         ).to_chat_handler()
-
-
-
-# def readGgufMetadata(model_path: str, keys: list[str]) -> dict[str, str]:
-#     if not os.path.exists(model_path):
-#         raise ValueError(f"GGUF model path does not exist: {model_path}")
-
-#     model_params = llama_cpp.llama_model_default_params()
-#     model_params.vocab_only = True  # skip loading weights
-
-#     model = llama_cpp.llama_model_load_from_file(model_path.encode(), model_params)
-#     if not model:
-#         raise RuntimeError(f"Failed to load GGUF metadata from '{model_path}'")
-
-#     metadata: dict[str, str] = {}
-
-#     try:
-#         buf = bytes(512)
-#         for key in keys:
-#             n = llama_cpp.llama_model_meta_val_str(model, key.encode(), buf, len(buf))
-#             if n > 0:
-#                 metadata[key] = buf[:n].decode("utf-8", errors='replace')
-
-#     finally:
-#         llama_cpp.llama_model_free(model)
-
-#     return metadata

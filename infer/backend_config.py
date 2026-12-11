@@ -52,7 +52,7 @@ class TagBackendDef(BackendDef):
 
 
 BackendsCaption = {
-    "Generic GGUF":     BackendDef("gguf-mtmd",         BackendTypes.LLAMA_CPP,         features={"think","video"}),
+    "Generic GGUF":     BackendDef("gguf-mtmd",         BackendTypes.LLAMA_CPP,         features={"think","video","mtp"}),
     "Florence-2":       BackendDef("florence2",         BackendTypes.TRANSFORMERS),
     "Gemma-3":          BackendDef("gemma3",            BackendTypes.LLAMA_CPP,         features={"video"}),
     "Gemma-4":          BackendDef("gemma4",            BackendTypes.LLAMA_CPP,         features={"think","video"}),
@@ -68,10 +68,11 @@ BackendsCaption = {
     "Qwen-VL 2":        BackendDef("qwen2vl",           BackendTypes.TRANSFORMERS),
     "Qwen-VL 2.5/3":    BackendDef("qwen25vl",          BackendTypes.TRANSFORMERS,      features={"video"}),
     "Qwen 3.5/3.6":     BackendDef("qwen35",            BackendTypes.LLAMA_CPP,         features={"think","video"}),
+    "Qwen 3.8/4":       BackendDef("qwen4",             BackendTypes.LLAMA_CPP,         features={"think","video","mtp"}),
 }
 
 BackendsLLM = {
-    "Generic GGUF":     BackendDef("gguf",              BackendTypes.LLAMA_CPP,         features={"think"})
+    "Generic GGUF":     BackendDef("gguf",              BackendTypes.LLAMA_CPP,         features={"think","mtp"})
 }
 
 BackendsTag = {
@@ -109,6 +110,7 @@ BackendsMask = {
     "Inspyrenet RemBg":         BackendDef("inspyrenet",        BackendTypes.TORCH, BackendPathModes.FILE),
     "Qwen-VL 2.5/3 Detect":     BackendDef("qwen25vl-detect",   BackendTypes.TRANSFORMERS,      features={"classes"}),
     "Qwen 3.5/3.6 Detect":      BackendDef("qwen35-detect",     BackendTypes.LLAMA_CPP,         features={"classes"}),
+    #"Qwen 3.8/4 Detect":        BackendDef("qwen4-detect",      BackendTypes.LLAMA_CPP,         features={"classes"}),
     "Yolo Detect":              BackendDef("yolo-detect",       BackendTypes.ULTRALYTICS,       features={"classes"})
 }
 
@@ -204,7 +206,10 @@ class BackendLoader:
                 return getQwenVLBackend(config)
             case "qwen35":
                 from .caption.llamacpp import LlamaCppVisionBackend
-                return LlamaCppVisionBackend(config, "Qwen35ChatHandler", image_min_tokens=1024, preserve_thinking=True).setThinkEnd("</think>")
+                return LlamaCppVisionBackend(config, "Qwen35ChatHandler", preserve_thinking=True).setThinkEnd("</think>")
+            case "qwen4":
+                from .caption.llamacpp import LlamaCppVisionBackend
+                return LlamaCppVisionBackend(config).setThinkEnd("</think>")
 
             # LLM
             case "gguf":
@@ -233,8 +238,14 @@ class BackendLoader:
                 from .mask.inspyrenet import InspyrenetMask
                 return InspyrenetMask(config)
             case "qwen35-detect":
+                # Grounding tasks with Qwen need >=1024 image tokens
                 from .mask.llamacpp_detect import Qwen35DetectBackend
                 return Qwen35DetectBackend(config, "Qwen35ChatHandler", image_min_tokens=1024)
+            case "qwen4-detect":
+                # Grounding tasks with Qwen need >=1024 image tokens
+                from .mask.llamacpp_detect import Qwen35DetectBackend
+                config["draft_tokens"] = 5
+                return Qwen35DetectBackend(config, image_min_tokens=1024)
             case "yolo-detect":
                 from .mask.yolo import YoloMask
                 return YoloMask(config)

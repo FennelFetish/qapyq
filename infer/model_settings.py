@@ -275,40 +275,84 @@ class LLMModelSettings(BaseSettingsWidget):
         layout.addWidget(self.btnChooseChatFormat, row, 6)
 
         row += 1
+        tooltipQuant = "Downcasts the weights to a lower precision\nwhich saves VRAM but may decrease accuracy."
         self.lblQuant = QtWidgets.QLabel("Quantization:")
+        self.lblQuant.setToolTip(tooltipQuant)
         layout.addWidget(self.lblQuant, row, 0)
+
         self.cboQuant = QtWidgets.QComboBox()
+        self.cboQuant.setToolTip(tooltipQuant)
         self.cboQuant.addItem("None", "none")
         self.cboQuant.addItem("bnb NF4", "nf4")
         self.cboQuant.addItem("bnb INT8", "int8")
         layout.addWidget(self.cboQuant, row, 1)
 
+        tooltipContext = "Size of the context which directly influences VRAM usage.\nMust be large enough to fit prompt + media + output tokens.\n" \
+                         "Lower values might be faster. 4096 should fit images at regular training sizes."
         self.lblCtxLen = QtWidgets.QLabel("Context Length:")
+        self.lblCtxLen.setToolTip(tooltipContext)
+        layout.addWidget(self.lblCtxLen, row, 3)
+
         self.spinCtxLen = QtWidgets.QSpinBox()
+        self.spinCtxLen.setToolTip(tooltipContext)
         self.spinCtxLen.setRange(512, 10_240_000)
         self.spinCtxLen.setSingleStep(512)
-        layout.addWidget(self.lblCtxLen, row, 3)
         layout.addWidget(self.spinCtxLen, row, 4, 1, 2)
 
         row += 1
+        tooltipGpuLayers = "Percentage of layers loaded to the GPU.\nDecreasing uses less VRAM but is slower."
         self.lblGpuLayers = QtWidgets.QLabel("GPU Layers:")
+        self.lblGpuLayers.setToolTip(tooltipGpuLayers)
         layout.addWidget(self.lblGpuLayers, row, 0)
+
         self.spinGpuLayers = qtlib.PercentageSpinBox()
+        self.spinGpuLayers.setToolTip(tooltipGpuLayers)
         layout.addWidget(self.spinGpuLayers, row, 1)
 
         row += 1
+        tooltipMoe = "Only applies to Mixture-of-Experts models.\nIncrease if the model doesn't fit on the GPU.\nLower values are faster."
+        self.lblCpuMoeLayers = QtWidgets.QLabel("MoE CPU Layers:")
+        self.lblCpuMoeLayers.setToolTip(tooltipMoe)
+        layout.addWidget(self.lblCpuMoeLayers, row, 0)
+
+        self.spinCpuMoeLayers = QtWidgets.QSpinBox()
+        self.spinCpuMoeLayers.setToolTip(tooltipMoe)
+        self.spinCpuMoeLayers.setRange(0, 1024)
+        self.spinCpuMoeLayers.setSpecialValueText("0  (All GPU)")
+        layout.addWidget(self.spinCpuMoeLayers, row, 1)
+
+        tooltipMTP = "Only applies to models that include weights for multi-token prediction.\nIncrease to 2-4 for potential speedup and watch the logged acceptance rate."
+        self.lblDraftTokens = QtWidgets.QLabel("Draft Tokens:")
+        self.lblDraftTokens.setToolTip(tooltipMTP)
+        layout.addWidget(self.lblDraftTokens, row, 3)
+
+        self.spinDraftTokens = QtWidgets.QSpinBox()
+        self.spinDraftTokens.setToolTip(tooltipMTP)
+        self.spinDraftTokens.setRange(0, 99)
+        self.spinDraftTokens.setSpecialValueText("0  (MTP Disabled)")
+        layout.addWidget(self.spinDraftTokens, row, 4, 1, 2)
+
+        row += 1
+        tooltipThreads = "Mainly used for CPU inference."
         self.lblThreadCount = QtWidgets.QLabel("Thread Count:")
+        self.lblThreadCount.setToolTip(tooltipThreads)
+        layout.addWidget(self.lblThreadCount, row, 0)
+
         self.spinThreadCount = QtWidgets.QSpinBox()
+        self.spinThreadCount.setToolTip(tooltipThreads)
         self.spinThreadCount.setRange(1, 128)
         self.spinThreadCount.setSingleStep(1)
-        layout.addWidget(self.lblThreadCount, row, 0)
         layout.addWidget(self.spinThreadCount, row, 1)
 
+        tooltipBatchSize = "Increasing may speedup input processing but uses more VRAM.\nLlamaCpp's n_batch and n_ubatch are both set to this value."
         self.lblBatchSize = QtWidgets.QLabel("Batch Size:")
+        self.lblBatchSize.setToolTip(tooltipBatchSize)
+        layout.addWidget(self.lblBatchSize, row, 3)
+
         self.spinBatchSize = QtWidgets.QSpinBox()
+        self.spinBatchSize.setToolTip(tooltipBatchSize)
         self.spinBatchSize.setRange(1, 16384)
         self.spinBatchSize.setSingleStep(64)
-        layout.addWidget(self.lblBatchSize, row, 3)
         layout.addWidget(self.spinBatchSize, row, 4, 1, 2)
 
         row += 1
@@ -320,6 +364,7 @@ class LLMModelSettings(BaseSettingsWidget):
             self.lblChatFormat, self.txtChatFormat, self.btnChooseChatFormat,
             self.lblCtxLen, self.spinCtxLen,
             self.lblBatchSize, self.spinBatchSize,
+            self.lblCpuMoeLayers, self.spinCpuMoeLayers,
             self.lblThreadCount, self.spinThreadCount
         )
 
@@ -330,8 +375,16 @@ class LLMModelSettings(BaseSettingsWidget):
         for w in (self.lblQuant, self.cboQuant):
             w.setEnabled(not enabled)
 
+        mtpEnabled = self.backendSupportsMTP
+        for w in (self.lblDraftTokens, self.spinDraftTokens):
+            w.setEnabled(mtpEnabled)
+
         self.inferSettings.updateFields(self.cboBackend.currentData())
 
+    @property
+    def backendSupportsMTP(self) -> bool:
+        backend: BackendDef = self.cboBackend.currentData()
+        return "mtp" in backend.features
 
     @override
     def fromDict(self, settings: dict) -> None:
@@ -349,6 +402,8 @@ class LLMModelSettings(BaseSettingsWidget):
             gpuLayers = 100
         self.spinGpuLayers.setValue(gpuLayers)
 
+        self.spinCpuMoeLayers.setValue(settings.get("moe_cpu_layers", 0))
+        self.spinDraftTokens.setValue(settings.get("draft_tokens", 0))
         self.spinThreadCount.setValue(settings.get("num_threads", 11))
         self.spinBatchSize.setValue(settings.get("batch_size", 512))
 
@@ -358,16 +413,23 @@ class LLMModelSettings(BaseSettingsWidget):
 
     @override
     def toDict(self) -> dict:
+        # NOTE: When adding new keys, remember to also handle them in RemoteInferenceConfig
+        # so the model doesn't reload only because default values are missing from old presets.
+
         settings = super().toDict()
         settings["gpu_layers"] = self.spinGpuLayers.value()
 
         if self.backendType == BackendTypes.LLAMA_CPP:
-            settings["chat_format"] = self.txtChatFormat.text()
-            settings["ctx_length"]  = self.spinCtxLen.value()
-            settings["num_threads"] = self.spinThreadCount.value()
-            settings["batch_size"]  = self.spinBatchSize.value()
+            settings["chat_format"]     = self.txtChatFormat.text()
+            settings["ctx_length"]      = self.spinCtxLen.value()
+            settings["num_threads"]     = self.spinThreadCount.value()
+            settings["batch_size"]      = self.spinBatchSize.value()
+            settings["moe_cpu_layers"]  = self.spinCpuMoeLayers.value()
         else:
             settings["quantization"] = self.cboQuant.currentData()
+
+        if self.backendSupportsMTP:
+            settings["draft_tokens"] = self.spinDraftTokens.value()
 
         settings[Config.INFER_PRESET_SAMPLECFG_KEY] = self.inferSettings.toDict()
         return settings
@@ -398,9 +460,13 @@ class CaptionModelSettings(LLMModelSettings):
         super().build(layout, row)
 
         row += 2
+        tooltipVisLayers = "Percentage of visual encoder layers loaded to the GPU.\nDecreasing uses less VRAM and is slower, though the effect is minor."
         self.lblVisGpuLayers = QtWidgets.QLabel("Vis GPU Layers:")
+        self.lblVisGpuLayers.setToolTip(tooltipVisLayers)
         layout.addWidget(self.lblVisGpuLayers, row, 3)
+
         self.spinVisGpuLayers = qtlib.PercentageSpinBox()
+        self.spinVisGpuLayers.setToolTip(tooltipVisLayers)
         layout.addWidget(self.spinVisGpuLayers, row, 4, 1, 2)
 
         self.lblGpuLayers.setText("LLM GPU Layers:")
