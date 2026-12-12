@@ -26,6 +26,40 @@ class Component:
 
 
 
+class Gui:
+    GUI = Component("GUI requirements", True, ["-r", "requirements/requirements-gui.txt"])
+    GUI.prepareArgs = [sys.executable, "-m", "pip", "uninstall", "-y", "PySide6"]
+
+    class Repair(Component):
+        """Check that the PySide6 package is complete and reinstall its wheels if it's not.
+
+        The "PySide6" distribution is only an alias for the four platform wheels. Up to 6.12.0 it also shipped
+        the files shared by all of them (PySide6/__init__.py, _config.py, py.typed and the .pyi stubs);
+        since 6.12.1 those files are shipped by PySide6-Essentials/Addons/Pdf/WebEngine only.
+        Because the alias depends on the other wheels, pip processes it last: upgrading from 6.12.0 to 6.12.1
+        installs the sub-wheels, then uninstalls the old alias, whose RECORD still lists the shared files, deleting them again.
+        What remains is a namespace package: the Qt submodules still import, but `from PySide6 import __version__` fails,
+        and qtpy (used by superqt) reports the misleading "No Qt bindings could be found".
+        """
+
+        def __init__(self):
+            args = ["--force-reinstall", "--no-deps", "PySide6-Essentials", "PySide6-Addons", "PySide6-Pdf", "PySide6-WebEngine"]
+            super().__init__("PySide verification", False, args)
+
+        def pipInstall(self):
+            import importlib.util
+            spec = importlib.util.find_spec("PySide6")
+            if not spec or not spec.submodule_search_locations:
+                raise LookupError("PySide6 not installed")
+            if os.path.isfile(os.path.join(spec.submodule_search_locations[0], "__init__.py")):
+                print("OK")
+                return
+
+            print("Installation is broken. Reinstalling PySide6 ...")
+            print()
+            super().pipInstall()
+
+
 class Onnx:
     CUDA12 = Component("ONNX for CUDA 12",          False, ["-r", "requirements/requirements-onnx-cuda12.txt"])
     CUDA13 = Component("ONNX for CUDA 13",          False, ["-r", "requirements/requirements-onnx-cuda13.txt"])
@@ -93,7 +127,8 @@ def buildComponents(choice: ComponentOption, platform: ComputePlatform, oldTrans
     ]
 
     if choice.gui:
-        components.append( Component("GUI requirements", True, ["-r", "requirements/requirements-gui.txt"]) )
+        components.append(Gui.GUI)
+        components.append(Gui.Repair())
 
     if choice.backend:
         torchArgs = ["--extra-index-url", platform.torchIndex, "-r", "requirements/requirements-pytorch.txt", platform.torch]
@@ -296,6 +331,7 @@ def mainSetup() -> int:
         for failedComp in failed:
             print(f"  - {failedComp.title}")
         print("Some features might be unavailable.")
+        print("If you are upgrading, try deleting the .venv folder and run this setup again.")
 
     return 0
 
