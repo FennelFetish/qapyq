@@ -94,6 +94,9 @@ separately.
    protocol (`host/protocol.py`). VRAM is only released with the process, so switching model preset
    restarts the worker (`InferenceProcess._updateBackend`). Backends are byte-identical local and remote
    because `host/imagecache.py:ImageFile` abstracts "path locally / uploaded bytes remotely".
+   Mask box detection can reuse a caption preset (`caption-detect`): it loads the same weights through a
+   detect backend, so it shares the worker's `LLM` config slot and alternating captioning and detection
+   restarts the worker.
 
 Cross-window communication uses Qt signals for widget-internal events and a small number of
 module-level signal singletons for global buses (`SIZE_PRESET_SIGNALS`, `ModelSettingsWindow.signals`,
@@ -128,7 +131,8 @@ prompts, cascade templates and export paths).
 - `template_parser.py` — the template/expression language: `ExpressionParser`, `TemplateVariableParser`,
   `VariableHighlighter`, `TemplateRulesProcessor` (the `#rules:` bridge into the caption rules engine).
 - `mask_macro.py` — JSON macro format (`MacroOp`, `MacroOpItem`, `MaskingMacro`), replay, and
-  `ChainedMacroRunner` which interleaves CPU operations with inference steps.
+  `ChainedMacroRunner` which interleaves CPU operations with inference steps. `MaskRemoteInferenceContext`
+  caches the caption preset's `RemoteInferenceConfig` for the duration of a batch run (keyed by mask preset).
 - `mask_macro_vis.py` — renders a macro as a per-layer grid so the user can inspect what it does.
 - `qtlib.py` — the shared widget toolbox: fonts, `numpyToQImage`/`qimageToNumpy`, colored buttons, the
   status bar base class, `MenuComboBox`, `LayoutFilter`, `SingletonWindow`.
@@ -198,9 +202,12 @@ use `self.tab.imgview`.
   count, quantized). Batch Scale reuses these mode widgets.
 - `mask.py` — `MaskTool`, `MaskItem` (a layer with its own undo history), mask export.
 - `mask_toolbar.py` — mask side panel: layer list, operation selector, history, macro recording, export.
+  The Detect and Segment menus are built from `Config.inferMaskPresets`, split by the `-detect` suffix.
 - `mask_ops.py` — every mask operation as a pluggable widget with a testable static `operate()`, plus
-  the worker runnables for detect/segment/macro replay. Each mutating op follows the same six steps:
-  to numpy → `operate` → from numpy → mark edited → record macro step → add history entry.
+  the worker runnables for detect/segment/macro replay. `MaskTask` resolves a caption preset into the
+  host config before `setupMasking`.
+  Each mutating op follows the same six steps: to numpy → `operate` → from numpy → mark edited →
+  record macro step → add history entry.
 
 
 ## `caption/` — the caption window
@@ -339,19 +346,25 @@ shared progress bars. Each task tab implements `getConfirmOps()` (bullets + "nee
 - `inference_proc.py` — `InferenceProcess`: one `QProcess` on a dedicated thread, the framed msgpack wire
   protocol, the future-recording mode used to learn a task's result count, the per-task query methods,
   and `_updateBackend`, which **restarts the worker when the model config changes** to release VRAM.
-  `InferenceProcConfig` decides local vs remote (`cmd`) and rewrites model paths via `model_base_path`.
+  `InferenceProcConfig` decides local vs remote (`cmd`) and rewrites model paths via `model_base_path`
+  `setupMasking` maps a caption backend through `CAPTION_DETECT_BACKENDS` and reloads through the `LLM` slot.
 - `backend_config.py` — **the model registry.** `BackendTypes` (`LLAMA_CPP`, `TRANSFORMERS`, `ONNX`,
-  `TORCH`, `ULTRALYTICS`, `SPANDREL`), `BackendDef`, the six display-name→def catalogues
+  `TORCH`, `ULTRALYTICS`, `SPANDREL`, `NONE`), `BackendDef`, the six display-name→def catalogues
   (`BackendsCaption`, `BackendsLLM`, `BackendsTag`, `BackendsMask`, `BackendsUpscale`,
-  `BackendsEmbedding`), and `BackendLoader._loadBackend()` — the single `match` statement where every
-  architecture is instantiated. `def.name` is the wire id persisted in presets.
+  `BackendsEmbedding`), `CAPTION_DETECT_BACKENDS` (caption wire id → `-detect` wire id), and
+  `BackendLoader._loadBackend()` — the single `match` statement where every architecture is instantiated.
+  `def.name` is the wire id persisted in presets. `BackendsMask`'s `caption-detect` entry is a
+  pseudo-backend (`BackendTypes.NONE`, no path) that resolves to a caption preset at run time.
 - `backend.py` — `InferenceBackend` (sampling defaults, system-prompt merging, reasoning stripping) and
   the `CaptionBackend` / `AnswerBackend` ABCs. Note that mask/tag/embed/upscale backends deliberately do
   **not** inherit from it — they only need `setConfig` plus their task methods.
 - `model_settings.py` — `ModelSettingsWindow` (`SingletonWindow`), one tab per preset family, with the
   backend combo, model-path row and per-type extras.
 - `inference_settings.py` — sampling settings widget (gated on `BackendDef.features`) and
-  `InferencePresetWidget`, including per-host preset overrides (`RemoteInferenceConfig`).
+  `InferencePresetWidget`, including per-host preset overrides (`RemoteInferenceConfig`, whose
+  `getHostConfig()` raises for a missing preset). `MaskRemoteInferenceConfig` (returned by
+  `getRemoteMaskInferenceConfig`) additionally requires a detect-capable backend, and
+  `DETECT_SAMPLE_CONFIG` is the fixed sampling config used for box detection.
 - `tag_settings.py` — tagger settings (ratings, characters, thresholds, adaptive modes).
 - `devmap.py` — the HuggingFace `device_map` builder: GPU/CPU layer placement by percentage, attention
   implementation choice, ONNX provider list. Each transformers backend implements
@@ -362,11 +375,13 @@ shared progress bars. Each task tab implements `getConfirmOps()` (bullets + "nee
   `PromptInfo`, `Conversation`, and `ConversationParser`, whose line format is `--- name` (new prompt),
   `=== name` (new conversation), `>>> text` (assistant prefill), with `?` for hidden and `!` for thinking.
 - `caption/` — one module per VLM architecture: `florence2`, `internvl`, `joycaption`, `llamacpp`,
-  `molmo`, `ovis16`, `ovis2`, `ovis25`, `qwen2vl`, `qwen25vl` (also dispatching Qwen3-VL).
+  `molmo`, `ovis16`, `ovis2`, `ovis25`, `qwen2vl`, `qwen25vl` (also dispatching Qwen3-VL and doing box
+  detection; Qwen3-VL returns 0–1000 coordinates, Qwen2.5 pixels).
 - `tag/` — `tag.py` (base: thresholds, video batching, adaptive thresholding), `wd.py`, `pixai.py`
   (v0.9, ONNX), `pixai_v1.py` (v1.0, transformers/torch), `joytag.py` + `JoytagModels.py`
   (a **vendored upstream** model definition — not qapyq code, except for the attention backend fix; see the file header).
-- `mask/` — `yolo.py` (detection), `briarmbg.py`, `inspyrenet.py` (segmentation), `llamacpp_detect.py`.
+- `mask/` — `yolo.py` (detection), `briarmbg.py`, `inspyrenet.py` (segmentation), `llamacpp_detect.py`
+  (`LlamaCppDetectBackend` and `QwenDetectBackend` for Qwen 3.5/3.8/4 grounding).
 - `misc/` — `upscale.py` (spandrel, tiled), `vae.py` (diffusers, per-family config), `tokens.py`
   (CLIP tokenizer; cannot be named `tokenize.py` because it shadows the stdlib module).
 - `embedding/` — `embedding_common.py` (processing/aggregate presets), `backend_embedding.py`,
@@ -407,9 +422,9 @@ shared progress bars. Each task tab implements `getConfirmOps()` (bullets + "nee
 | A batch task | subclass `BatchTask` or `BatchInferenceTask`, a content widget wired to `BatchTaskHandler`, a tab in `batch_container.py` |
 | A stats table | `XxxData`/`XxxSummary`/`XxxModel`/`XxxProxyModel`/`XxxLoadTask` on top of `stats_base.py`, a tab in `stats_container.py` |
 | A caption rule stage | a `CaptionFilter` in `caption/caption_filter.py`, wired into `CaptionRulesProcessor.process()`, `CaptionRulesSettings`, and the preset JSON |
-| A model architecture | a backend class in `infer/<task>/`, a `BackendDef` in the matching `infer/backend_config.py` catalogue, a `case` in `BackendLoader._loadBackend`; extend `infer/model_settings.py` only if it needs new fields |
+| A model architecture | a backend class in `infer/<task>/`, a `BackendDef` in the matching `infer/backend_config.py` catalogue, a `case` in `BackendLoader._loadBackend`; extend `infer/model_settings.py` only if it needs new fields. If it should also do mask box detection, add its wire id to `CAPTION_DETECT_BACKENDS` plus a `<id>-detect` case in `BackendLoader._loadBackend` |
+| A mask backend | a `BackendDef` in `BackendsMask` plus a `case` in `BackendLoader._loadBackend`; the `-detect` suffix decides whether it appears in the Detect or Segment menu |
 | A protocol command | a query method on `InferenceProcess` plus an `@msghandler` in `host/service_inference.py` |
-| A remote host | nothing in the protocol — a `Config.inferHosts` entry via `host/host_window.py` |
 | A caption sub-tab | a `CaptionTab` subclass added to `CaptionContext` |
 
 Reuse before adding: path templates come from `Config.exportPresets`, target sizes from
@@ -438,6 +453,9 @@ Reuse before adding: path templates come from `Config.exportPresets`, target siz
 - **Images are BGR by default.** `qtlib.qimageToNumpy` / `numpyToQImage` and `imagerw.loadMatBGR` are
   BGR; respect the flag instead of assuming RGB. Saving always goes through `export_settings.saveImage`.
 - `Service` handlers must be defined in the concrete class's own `__dict__` — they are not inherited.
+- **The worker caches backends by `model_path` only.** `mask` / `maskBoxes` / `getDetectClasses` do not
+  reload from the config's `backend` field — they query whatever backend is loaded for that model path.
+  Always call `setupMasking` first; this is why `ChainedMacroRunner.queueDetect` calls it.
 - The mask undo history stores the raw array first and a PNG-compressed copy asynchronously; undoing
   also disables that step in any macro currently being recorded.
 

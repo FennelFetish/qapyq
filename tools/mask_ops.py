@@ -1898,18 +1898,25 @@ class MaskTask(QRunnable):
         self.imgPath  = imgPath
         self.color    = color
 
+        from infer.inference_settings import InferencePresetWidget
+        self.remoteConfigs = InferencePresetWidget.getRemoteMaskInferenceConfig(config)
+
     @Slot()
     def run(self):
         from infer.inference import Inference, InferenceProcess
 
+        def getConfig(proc: InferenceProcess, log: bool):
+            return self.config if (self.remoteConfigs is None) else self.remoteConfigs.getHostConfig(proc.procCfg.hostName, log=log)
+
         def prepare(proc: InferenceProcess):
-            proc.setupMasking(self.config)
+            proc.setupMasking(getConfig(proc, True))
 
         def check(file: str, proc: InferenceProcess):
+            config = getConfig(proc, False)
             if self.mode == self.MODE_DETECT:
-                return lambda: proc.maskBoxes(self.config, self.classes, file)
+                return lambda: proc.maskBoxes(config, self.classes, file)
             else:
-                return lambda: proc.mask(self.config, self.classes, file)
+                return lambda: proc.mask(config, self.classes, file)
 
         try:
             with Inference().createSession(1) as session:
@@ -1995,6 +2002,10 @@ class RetrieveDetectionClassesTask(QRunnable):
 
     @Slot()
     def run(self):
+        if self.config.get("backend") == "caption-detect":
+            self.signals.fail.emit("Caption backends don't have classes for detection tasks. Use any prompt.")
+            return
+
         try:
             from infer.inference import Inference
             with Inference().createSession(1) as session:

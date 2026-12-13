@@ -9,6 +9,7 @@ class BackendTypes(Enum):
     TORCH        = "torch"
     ULTRALYTICS  = "ultralytics"
     SPANDREL     = "spandrel"
+    NONE         = ""
 
 class BackendPathModes(Enum):
     FILE   = "file"
@@ -22,6 +23,7 @@ DefaultPathModes = {
     BackendTypes.TORCH:         BackendPathModes.FOLDER,
     BackendTypes.ULTRALYTICS:   BackendPathModes.FILE,
     BackendTypes.SPANDREL:      BackendPathModes.FILE,
+    BackendTypes.NONE:          BackendPathModes.FILE,
 }
 
 
@@ -103,14 +105,14 @@ BackendsTag = {
     )
 }
 
+# The Mask Tool menu distinguishes detection from segmentation backends by the "-detect" suffix
 BackendsMask = {
+    "Use Caption Preset for Box Detection":
+                                BackendDef("caption-detect",    BackendTypes.NONE,              features={"classes"}),
     "BriaAI RMBG-2.0":          BackendDef("bria-rmbg",         BackendTypes.TRANSFORMERS),
     "Florence-2 Detect":        BackendDef("florence2-detect",  BackendTypes.TRANSFORMERS,      features={"classes"}),
     "Florence-2 Segment":       BackendDef("florence2-segment", BackendTypes.TRANSFORMERS,      features={"classes"}),
     "Inspyrenet RemBg":         BackendDef("inspyrenet",        BackendTypes.TORCH, BackendPathModes.FILE),
-    "Qwen-VL 2.5/3 Detect":     BackendDef("qwen25vl-detect",   BackendTypes.TRANSFORMERS,      features={"classes"}),
-    "Qwen 3.5/3.6 Detect":      BackendDef("qwen35-detect",     BackendTypes.LLAMA_CPP,         features={"classes"}),
-    #"Qwen 3.8/4 Detect":        BackendDef("qwen4-detect",      BackendTypes.LLAMA_CPP,         features={"classes"}),
     "Yolo Detect":              BackendDef("yolo-detect",       BackendTypes.ULTRALYTICS,       features={"classes"})
 }
 
@@ -124,6 +126,12 @@ BackendsEmbedding = {
     "SigLIP ONNX":      BackendDef("siglip-onnx",       BackendTypes.ONNX, BackendPathModes.FOLDER),
 }
 
+
+CAPTION_DETECT_BACKENDS = {
+    "qwen25vl":         "qwen25vl-detect",
+    "qwen35":           "qwen35-detect",
+    "qwen4":            "qwen4-detect",
+}
 
 
 T = TypeVar("T", bound=BackendDef)
@@ -141,7 +149,7 @@ class BackendLoader:
     def getKey(config: dict) -> Any:
         return config["model_path"]
 
-    def getBackend(self, config: dict, setup=False):
+    def getBackend(self, config: dict, setup: bool = False):
         if not config:
             raise ValueError("Cannot load backend without config")
 
@@ -206,7 +214,7 @@ class BackendLoader:
                 return getQwenVLBackend(config)
             case "qwen35":
                 from .caption.llamacpp import LlamaCppVisionBackend
-                return LlamaCppVisionBackend(config, "Qwen35ChatHandler", preserve_thinking=True).setThinkEnd("</think>")
+                return LlamaCppVisionBackend(config, "Qwen35ChatHandler").setThinkEnd("</think>") #preserve_thinking=True  # Reasoning is stripped in LlamaCppVisionBackend
             case "qwen4":
                 from .caption.llamacpp import LlamaCppVisionBackend
                 return LlamaCppVisionBackend(config).setThinkEnd("</think>")
@@ -239,13 +247,13 @@ class BackendLoader:
                 return InspyrenetMask(config)
             case "qwen35-detect":
                 # Grounding tasks with Qwen need >=1024 image tokens
-                from .mask.llamacpp_detect import Qwen35DetectBackend
-                return Qwen35DetectBackend(config, "Qwen35ChatHandler", image_min_tokens=1024)
+                from .mask.llamacpp_detect import QwenDetectBackend
+                return QwenDetectBackend(config, "Qwen35ChatHandler", image_min_tokens=1024)
             case "qwen4-detect":
                 # Grounding tasks with Qwen need >=1024 image tokens
-                from .mask.llamacpp_detect import Qwen35DetectBackend
+                from .mask.llamacpp_detect import QwenDetectBackend
                 config["draft_tokens"] = 5
-                return Qwen35DetectBackend(config, image_min_tokens=1024)
+                return QwenDetectBackend(config, image_min_tokens=1024)
             case "yolo-detect":
                 from .mask.yolo import YoloMask
                 return YoloMask(config)

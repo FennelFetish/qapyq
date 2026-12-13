@@ -774,19 +774,24 @@ class ScalePresetComboBox(QtWidgets.QComboBox):
 
     def __init__(self):
         super().__init__()
-        self.reloadPresets(Config.inferSelectedPresets.get(self.CONFIG_ATTR))
+
+        # Connect signal first so it always saves the current preset to Config.inferSelectedPresets
         self.currentTextChanged.connect(self._onPresetChanged)
+
+        self.reloadPresets(Config.inferSelectedPresets.get(self.CONFIG_ATTR))
         ModelSettingsWindow.signals.presetListUpdated.connect(self._onPresetListChanged)
 
     def reloadPresets(self, selectedText: str | None = None):
         if selectedText is None:
             selectedText = self.currentText()
 
-        self.clear()
+        with QSignalBlocker(self):
+            self.clear()
+            presets: dict = Config.inferScalePresets
+            for name in sorted(presets.keys()):
+                self.addItem(name)
 
-        presets: dict = Config.inferScalePresets
-        for name in sorted(presets.keys()):
-            self.addItem(name)
+            self.setCurrentIndex(-1)  # Always emit signal in 'setCurrentIndex' below
 
         index = self.findText(selectedText)
         index = max(index, 0)
@@ -799,8 +804,7 @@ class ScalePresetComboBox(QtWidgets.QComboBox):
     @Slot(str)
     def _onPresetListChanged(self, attr: str):
         if attr == self.CONFIG_ATTR:
-            with QSignalBlocker(self):
-                self.reloadPresets()
+            self.reloadPresets()
 
 
     def getSelectedPreset(self) -> dict:

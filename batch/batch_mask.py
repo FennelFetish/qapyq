@@ -8,7 +8,7 @@ import numpy as np
 from config import Config
 from infer.inference import InferenceChain
 from lib import colorlib, imagerw
-from lib.mask_macro import MaskingMacro, ChainedMacroRunner
+from lib.mask_macro import MaskingMacro, ChainedMacroRunner, MaskRemoteInferenceContext
 from lib.mask_macro_vis import MacroVisualization
 import ui.export_settings as export
 from ui.tab import ImgTab
@@ -457,6 +457,8 @@ class BatchInferenceMaskTask(BaseBatchMaskTask, BatchInferenceTask):
         BaseBatchMaskTask.__init__(self, macro, saveMode, destPathSettings)
         BatchInferenceTask.__init__(self, "mask", log, files)
 
+        self.remoteInferenceCtx = MaskRemoteInferenceContext()
+
     def runPrepare(self, proc):
         super().runPrepare()
 
@@ -468,7 +470,7 @@ class BatchInferenceMaskTask(BaseBatchMaskTask, BatchInferenceTask):
             destPath = self.checkDestinationPath(w, h)
 
             layers = self.maskSource(imgFile, w, h)
-            macroRunner = ChainedMacroRunner(self.macro, destPath, layers)
+            macroRunner = ChainedMacroRunner(self.macro, destPath, layers, remoteInferenceCtx=self.remoteInferenceCtx)
             return macroRunner(imgFile, proc)
         except MaskSkipException:
             return None

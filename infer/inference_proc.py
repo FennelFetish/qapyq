@@ -6,6 +6,7 @@ from host.protocol import Protocol, Service
 from host.host_window import LOCAL_NAME
 from lib import threadlib
 from config import Config
+from .backend_config import CAPTION_DETECT_BACKENDS
 from .prompt_struct import Conversation, PromptUtil
 
 
@@ -78,6 +79,9 @@ class InferenceProcConfig:
         modelPath: str = None
         for key in keys:
             if modelPath := config.get(key):
+                if key == "chat_format" and not ("/" in modelPath or "\\" in modelPath):
+                    continue # chat_format can be a class name
+
                 modelPath = modelPath.replace("\\", "/")
                 modelPath = modelPath.removeprefix(self.localBasePath).lstrip("/")
                 config[key] = f"{self.remoteBasePath}/{modelPath}"
@@ -218,7 +222,7 @@ class InferenceProcess(QObject):
 
 
     def setupCaption(self, config: dict):
-        config = self.procCfg.translateConfig(config, ["model_path", "proj_path"])
+        config = self.procCfg.translateConfig(config, ["model_path", "proj_path", "chat_format"])
         self._setup(config, "setup_caption", "LLM")
 
     def setupTag(self, config: dict):
@@ -226,7 +230,7 @@ class InferenceProcess(QObject):
         self._setup(config, "setup_tag", "tag")
 
     def setupLLM(self, config: dict):
-        config = self.procCfg.translateConfig(config, ["model_path"])
+        config = self.procCfg.translateConfig(config, ["model_path", "chat_format"])
         self._setup(config, "setup_llm", "LLM")
 
     def setupEmbedding(self, config: dict):
@@ -238,11 +242,19 @@ class InferenceProcess(QObject):
         self._setup(config, "setup_vae", "VAE")
 
     def setupMasking(self, config: dict):
-        config = self.procCfg.translateConfig(config, ["model_path", "proj_path"])
-        self._query({
-            "cmd": "setup_masking",
-            "config": config
-        })
+        config = self.procCfg.translateConfig(config, ["model_path", "proj_path", "chat_format"])  # Also translate paths for caption presets
+
+        # Map caption backend to mask backend, and reload if necessary.
+        # NOTE: mask/maskBoxes/getDetectClasses don't replace the backend - they query the already loaded backend.
+        if replacement := CAPTION_DETECT_BACKENDS.get(config["backend"]):
+            config = copy.deepcopy(config)
+            config["backend"] = replacement
+            self._setup(config, "setup_masking", "LLM")
+        else:
+            self._query({
+                "cmd": "setup_masking",
+                "config": config
+            })
 
     def setupUpscale(self, config: dict):
         config = self.procCfg.translateConfig(config, ["model_path"])

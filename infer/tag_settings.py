@@ -354,8 +354,7 @@ class TagPresetWidget(TagSettingsWidget):
         preset = copy.deepcopy(preset)
 
         # Ensure all keys exist so configs from earlier versions compare equal in InferenceProc.setupTag()
-        if precision.Config.KEY not in preset:
-            preset[precision.Config.KEY] = precision.Config.DEFAULT
+        preset.setdefault(precision.Config.KEY, precision.Config.DEFAULT)
 
         sampleCfg = self.toDict()
 

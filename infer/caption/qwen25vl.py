@@ -47,26 +47,24 @@ class QwenVLBackend(CaptionBackend):
         super().setConfig(config)
         self.sampleFps = self.config.get("fps", 2.0)
 
-        # No sampling in detection mode
-        if "classes" in config:
-            self.generationConfig.max_new_tokens     = 16384
-            self.generationConfig.do_sample          = False
-            self.generationConfig.temperature        = None
-            self.generationConfig.top_k              = None
-            self.generationConfig.top_p              = None
-            self.generationConfig.min_p              = None
-            self.generationConfig.typical_p          = None
-            self.generationConfig.repetition_penalty = None
-
+        # Transformers raises when temperature=0 with do_sample=True, and issues a warning for other params when do_sample=False
+        temperature = float(self.config.get("temperature", 0.15))
+        if temperature < 0.001:
+            self.generationConfig.do_sample     = False
+            self.generationConfig.temperature   = None
+            self.generationConfig.top_k         = None
+            self.generationConfig.top_p         = None
+            self.generationConfig.min_p         = None
         else:
-            self.generationConfig.max_new_tokens     = self.config.get("max_tokens")
-            self.generationConfig.do_sample          = True
-            self.generationConfig.temperature        = self.config.get("temperature")
-            self.generationConfig.top_k              = self.config.get("top_k")
-            self.generationConfig.top_p              = self.config.get("top_p")
-            self.generationConfig.min_p              = self.config.get("min_p")
-            self.generationConfig.typical_p          = self.config.get("typical_p")
-            self.generationConfig.repetition_penalty = self.config.get("repeat_penalty")
+            self.generationConfig.do_sample     = True
+            self.generationConfig.temperature   = temperature
+            self.generationConfig.top_k         = self.config.get("top_k")
+            self.generationConfig.top_p         = self.config.get("top_p")
+            self.generationConfig.min_p         = self.config.get("min_p")
+
+        self.generationConfig.max_new_tokens     = self.config.get("max_tokens")
+        self.generationConfig.typical_p          = self.config.get("typical_p")
+        self.generationConfig.repetition_penalty = self.config.get("repeat_penalty")
 
         self.generationConfig.stop_strings = (self.stop if self.stop else None)
 

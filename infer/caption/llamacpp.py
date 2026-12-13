@@ -107,6 +107,9 @@ class GgufHeader:
 
 
 
+def chatFormatIsFile(chatFormat: str) -> bool:
+    return ("/" in chatFormat) or ("\\" in chatFormat)
+
 def readChatTemplateFromFile(path: str) -> str:
     path = os.path.abspath(path)
     print(f"Reading chat template from file: '{path}'")
@@ -240,7 +243,7 @@ class LlamaCppBackend(InferenceBackend):
         EnableThinkingFormatter.patchChatHandlerFactory()
 
         if chatFormatOverride := config.get("chat_format"):
-            if os.sep in chatFormatOverride:
+            if chatFormatIsFile(chatFormatOverride):
                 chatTemplate = readChatTemplateFromFile(chatFormatOverride)
                 backend = cls(config, chatTemplate)
             else:
@@ -398,7 +401,7 @@ class LlamaCppVisionBackend(LlamaCppBackend):
         chatHandlerArgs.update(chatHandlerKwargs)
 
         if chatFormatOverride := config.get("chat_format"):
-            if os.sep in chatFormatOverride:
+            if chatFormatIsFile(chatFormatOverride):
                 jinjaFile = chatFormatOverride
             else:
                 chatHandlerType = chatFormatOverride

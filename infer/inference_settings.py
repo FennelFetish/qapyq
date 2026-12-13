@@ -2,9 +2,9 @@ from __future__ import annotations
 import superqt, copy
 from typing_extensions import override
 from PySide6 import QtWidgets, QtGui
-from PySide6.QtCore import Qt, Signal, Slot, QSignalBlocker
+from PySide6.QtCore import Qt, Slot, QSignalBlocker
 from .model_settings import ModelSettingsWindow
-from .backend_config import BackendTypes, BackendDef, BackendsCaption, backendDefForName
+from .backend_config import BackendTypes, BackendDef, BackendsCaption, backendDefForName, CAPTION_DETECT_BACKENDS
 from config import Config
 
 
@@ -218,7 +218,9 @@ class InferenceSettingsWidget(superqt.QCollapsible):
 
 
 class InferencePresetWidget(InferenceSettingsWidget):
-    def __init__(self, configAttr="inferCaptionPresets", backends: dict[str, BackendDef] = BackendsCaption):
+    CONFIG_ATTR = "inferCaptionPresets"
+
+    def __init__(self, configAttr=CONFIG_ATTR, backends: dict[str, BackendDef] = BackendsCaption):
         super().__init__(backends)
         self.configAttr = configAttr
 
@@ -313,8 +315,8 @@ class InferencePresetWidget(InferenceSettingsWidget):
         preset = self.getSelectedPreset() or {}
         settings: dict = preset.get(Config.INFER_PRESET_SAMPLECFG_KEY) or {}
 
-        self.updateFields(backendDefForName(self.backends, preset["backend"]))
         self.fromDict(settings)
+        self.updateFields(backendDefForName(self.backends, preset["backend"]))
 
     @Slot()
     def saveToConfig(self):
@@ -327,48 +329,89 @@ class InferencePresetWidget(InferenceSettingsWidget):
         presetName = self.preset.currentText()
         return RemoteInferenceConfig(self.configAttr, presetName, self.toDict())
 
+    @classmethod
+    def getRemoteMaskInferenceConfig(cls, maskPreset: dict) -> RemoteInferenceConfig | None:
+        if maskPreset["backend"] != "caption-detect":
+            return None
+
+        presetName = maskPreset.get("caption_preset") or ""
+        return MaskRemoteInferenceConfig(cls.CONFIG_ATTR, presetName, cls.DETECT_SAMPLE_CONFIG.copy())
+
+    DETECT_SAMPLE_CONFIG = {
+        "max_tokens": 2000,
+        "temperature": 0.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "min_p": 0.0,
+        "typical_p": 1.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0,
+        "think": False
+    }
+
 
 
 class RemoteInferenceConfig:
     def __init__(self, configAttr: str, presetName: str, sampleConfig: dict):
-        presets: dict = getattr(Config, configAttr)
+        self.presetName = presetName
 
-        self.defaultConfig: dict = copy.deepcopy( presets.get(presetName, {}) )
-        self.defaultConfig[Config.INFER_PRESET_SAMPLECFG_KEY] = sampleConfig
-        self._ensureKeys(self.defaultConfig)
-
+        presets: dict[str, dict] = getattr(Config, configAttr)
+        self.defaultConfig = self._prepareConfig(presets.get(presetName), sampleConfig)
         self.hostConfigs = self._loadHostConfigs(presets, presetName, sampleConfig)
+
+    @staticmethod
+    def _prepareConfig(config: dict | None, sampleConfig: dict) -> dict:
+        if not config:
+            return {}
+
+        config = copy.deepcopy(config)
+        config[Config.INFER_PRESET_SAMPLECFG_KEY] = sampleConfig
+
+        # Ensure all keys exist so configs from earlier versions compare equal in InferenceProc.setup*()
+        config.setdefault("moe_cpu_layers", 0)
+        config.setdefault("draft_tokens", 0)
+        return config
 
     @classmethod
     def _loadHostConfigs(cls, presets: dict, presetName: str, sampleConfig: dict) -> dict[str, tuple[str, dict]]:
         import re
-        pattern = re.compile(rf"{presetName}\s*\[(.+)\]")
+        pattern = re.compile(rf"{re.escape(presetName)}\s*\[(.+)\]")
         hostConfigs = dict[str, tuple[str, dict]]()
 
         for name, cfg in sorted(presets.items(), key=lambda x: x[0]):
             if match := pattern.match(name):
                 hostName = match.group(1)
-                cfg = copy.deepcopy(cfg)
-                cfg[Config.INFER_PRESET_SAMPLECFG_KEY] = sampleConfig
-                cls._ensureKeys(cfg)
+                cfg = cls._prepareConfig(cfg, sampleConfig)
                 hostConfigs[hostName.strip()] = (name, cfg)
 
         return hostConfigs
 
-    @staticmethod
-    def _ensureKeys(config: dict):
-        # Ensure all keys exist so configs from earlier versions compare equal in InferenceProc.setup*()
-        if "moe_cpu_layers" not in config:
-            config["moe_cpu_layers"] = 0
-        if "draft_tokens" not in config:
-            config["draft_tokens"] = 0
+    def getHostConfig(self, hostName: str, *, log: bool = True) -> dict:
+        config = self.defaultConfig
+        presetName = self.presetName
 
-    def getHostConfig(self, hostName: str) -> dict:
         if configEntry := self.hostConfigs.get(hostName):
             presetName, config = configEntry
-            print(f"Using preset '{presetName}' for host '{hostName}'")
-            return config
-        return self.defaultConfig
+            if log:
+                print(f"Using preset '{presetName}' for host '{hostName}'")
+
+        if not config:
+            raise ValueError(f"Caption/LLM preset {presetName!r} does not exist")
+        return config
+
+
+class MaskRemoteInferenceConfig(RemoteInferenceConfig):
+    @override
+    def getHostConfig(self, hostName: str, *, log: bool = True) -> dict:
+        config = super().getHostConfig(hostName, log=log)
+
+        backend = config.get("backend")
+        if backend not in CAPTION_DETECT_BACKENDS:
+            backendName = next((name for name, backendDef in BackendsCaption.items() if backendDef.name == backend), backend)
+            raise ValueError(f"Caption backend {backendName!r} (for preset {self.presetName!r} on host {hostName!r}) cannot be used for detection tasks")
+
+        return config
 
 
 

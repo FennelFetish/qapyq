@@ -7,7 +7,7 @@ import cv2 as cv
 import numpy as np
 from config import Config
 from lib import colorlib, imagerw
-from lib.mask_macro import MaskingMacro, ChainedMacroRunner
+from lib.mask_macro import MaskingMacro, ChainedMacroRunner, MaskRemoteInferenceContext
 from infer.inference import InferenceChain
 import ui.export_settings as export
 from ui.size_preset import SizeBucket, SizePresetWidget
@@ -736,7 +736,9 @@ class BatchInferenceCropTask(BaseBatchCropTask, BatchInferenceTask):
     def __init__(self, log, files, macro: MaskingMacro, maskDestFunc: Callable, imgPathSettings: export.PathSettings):
         BaseBatchCropTask.__init__(self, maskDestFunc, imgPathSettings)
         BatchInferenceTask.__init__(self, "crop", log, files)
+
         self.macro = macro
+        self.remoteInferenceCtx = MaskRemoteInferenceContext()
 
     def runPrepare(self, proc):
         super().runPrepare()
@@ -745,7 +747,7 @@ class BatchInferenceCropTask(BaseBatchCropTask, BatchInferenceTask):
     def runCheckFile(self, imgFile: str, proc) -> Callable | InferenceChain | None:
         imgW, imgH = imagerw.readSize(imgFile)
         layers = [ np.zeros((imgH, imgW), dtype=np.uint8) ]
-        macroRunner = ChainedMacroRunner(self.macro, "", layers)
+        macroRunner = ChainedMacroRunner(self.macro, "", layers, remoteInferenceCtx=self.remoteInferenceCtx)
         return macroRunner(imgFile, proc)
 
 

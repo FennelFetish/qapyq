@@ -11,11 +11,13 @@ class LlamaCppDetectBackend(LlamaCppVisionBackend):
         super().setConfig(config)
         self.config["max_tokens"] = 2000
         self.config["temperature"] = 0.0
-        self.config["top_p"] = 0.2
+        self.config["top_k"] = 0
+        self.config["top_p"] = 1.0
         self.config["min_p"] = 0.0
-        self.config["top_k"] = 5
-        self.config["repeat_penalty"] = 1.0
+        self.config["typical_p"] = 1.0
         self.config["present_penalty"] = 0.0
+        self.config["frequency_penalty"] = 0.0
+        self.config["repeat_penalty"] = 1.0
 
 
     def detectBoxes(self, imgFile: ImageFile, classes: list[str]) -> list[dict]:
@@ -60,11 +62,10 @@ class LlamaCppDetectBackend(LlamaCppVisionBackend):
 
 
 
-class Qwen35DetectBackend(LlamaCppDetectBackend):
+class QwenDetectBackend(LlamaCppDetectBackend):
     SYSPROMPT = "You are a precise visual grounding assistant."
     PROMPT    = 'Locate every instance that belongs to the following categories: {{classes}}\n\n' \
                 'For each instance, report bbox coordinates in JSON format like this: {"bbox_2d": [x1, y1, x2, y2], "label": "category"}'
-    PREFILL   = "```json\n["
 
 
     @override
@@ -74,20 +75,23 @@ class Qwen35DetectBackend(LlamaCppDetectBackend):
         return [
             {"role": "system", "content": self.SYSPROMPT},
             {"role": "user", "content": self._getUserContent(prompt, 0)},
-            {"role": "assistant", "content": self.PREFILL},
+            #{"role": "assistant", "content": "```json\n["},
         ]
 
     @override
     def _parseBoxes(self, answer: str) -> list[dict]:
-        results = []
-        listEnd = answer.rfind("]")
-        if listEnd < 0:
-            return results
+        results: list[dict] = []
 
-        answer = "[" + answer[:listEnd+1].replace("'", '"')
-        detections: list[dict] = json.loads(answer)
+        # Parsing each dict separately works with truncated responses when the token limit was reached.
+        # Other parsing errors suggest that the output is garbage -> discard all results.
+        end = 0
+        while (start := answer.find("{", end)) >= 0:
+            end = answer.find("}", start+1) + 1
+            if end <= 0:
+                break
 
-        for det in detections:
+            part = answer[start:end].replace("'", '"')
+            det: dict = json.loads(part)
             coords: list[int] = det["bbox_2d"]
             label: str        = det["label"]
 
@@ -103,4 +107,4 @@ class Qwen35DetectBackend(LlamaCppDetectBackend):
 
     @staticmethod
     def _normalizePoint(x: int, y: int) -> tuple[float, float]:
-        return (x/999, y/999)
+        return (x/1000, y/1000)

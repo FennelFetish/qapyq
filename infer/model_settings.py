@@ -1,4 +1,5 @@
 import os.path
+from collections import defaultdict
 from typing_extensions import override
 from PySide6 import QtWidgets
 from PySide6.QtCore import Qt, Slot, Signal, QObject, QSignalBlocker, QTimer
@@ -7,7 +8,7 @@ from lib import qtlib
 from infer import precision
 from .embedding import embedding_common as embed
 from .backend_config import (
-    BackendDef, BackendTypes, BackendPathModes,
+    BackendDef, BackendTypes, BackendPathModes, CAPTION_DETECT_BACKENDS,
     BackendsCaption, BackendsTag, BackendsLLM, BackendsMask, BackendsUpscale, BackendsEmbedding
 )
 
@@ -115,7 +116,9 @@ class BaseSettingsWidget(QtWidgets.QWidget):
         row += 1
         self.cboBackend= QtWidgets.QComboBox()
         for name, backend in self.backends.items():
-            self.cboBackend.addItem(f"{name} ({backend.type.value})", userData=backend)
+            name += f" ({backend.type.value})" if backend.type.value else ""
+            self.cboBackend.addItem(name, userData=backend)
+
         self.cboBackend.currentIndexChanged.connect(self._onBackendChanged)
         layout.addWidget(QtWidgets.QLabel("Backend:"), row, 0)
         layout.addWidget(self.cboBackend, row, 1, 1, 5)
@@ -135,9 +138,9 @@ class BaseSettingsWidget(QtWidgets.QWidget):
         self.txtPath = QtWidgets.QLineEdit()
         layout.addWidget(self.txtPath, row, 1, 1, 5)
 
-        btnChooseModel = QtWidgets.QPushButton("Choose...")
-        btnChooseModel.clicked.connect(lambda: self._choosePath(self.txtPath))
-        layout.addWidget(btnChooseModel, row, 6)
+        self.btnChooseModel = QtWidgets.QPushButton("Choose...")
+        self.btnChooseModel.clicked.connect(lambda: self._choosePath(self.txtPath))
+        layout.addWidget(self.btnChooseModel, row, 6)
 
         return row + 1
 
@@ -194,8 +197,7 @@ class BaseSettingsWidget(QtWidgets.QWidget):
     def deletePreset(self) -> None:
         name = self.cboPreset.currentText().strip()
         presets: dict = getattr(Config, self.configAttr)
-        if name in presets:
-            del presets[name]
+        if presets.pop(name, None) is not None:
             self.reloadPresetList()
             ModelSettingsWindow.signals.presetListUpdated.emit(self.configAttr)
 
@@ -649,35 +651,76 @@ class TagModelSettings(BaseSettingsWidget):
 class MaskModelSettings(BaseSettingsWidget):
     def __init__(self, configAttr: str, backends: dict[str, BackendDef]):
         super().__init__(configAttr, backends)
+        ModelSettingsWindow.signals.presetListUpdated.connect(self._onPresetListUpdated)
+        ModelSettingsWindow.signals.presetUpdated.connect(self._onPresetListUpdated)
 
     def build(self, layout: QtWidgets.QGridLayout, row: int):
+        self.lblCaptionPreset = QtWidgets.QLabel("Caption Preset:")
+        self.cboCaptionPreset = qtlib.MenuComboBox()
+        layout.addWidget(self.lblCaptionPreset, row, 0)
+        layout.addWidget(self.cboCaptionPreset, row, 1, 1, 5)
+        self._reloadCaptionPresets()
+
+        row += 1
         self.lblClasses = QtWidgets.QLabel("Classes:")
         self.txtClasses = QtWidgets.QPlainTextEdit()
         self.txtClasses.setPlaceholderText("Comma-separated. If empty, all detected classes are applied.")
         qtlib.setMonospace(self.txtClasses)
         qtlib.setTextEditHeight(self.txtClasses, 3)
-        layout.addWidget(self.lblClasses, row, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(self.txtClasses, row, 1, 1, 5)
+        layout.addWidget(self.lblClasses, row, 0)
+        layout.addWidget(self.txtClasses, row, 1, 2, 5)
 
-    @override
-    def _buildPaths(self, layout: QtWidgets.QGridLayout, row: int) -> int:
-        row = super()._buildPaths(layout, row)
 
-        self.lblProjectorPath = QtWidgets.QLabel("Projector Path:")
-        self.txtProjectorPath = QtWidgets.QLineEdit()
-        layout.addWidget(self.lblProjectorPath, row, 0)
-        layout.addWidget(self.txtProjectorPath, row, 1, 1, 5)
+    @Slot(str)
+    def _onPresetListUpdated(self, configAttr: str):
+        if configAttr == "inferCaptionPresets":
+            self._reloadCaptionPresets()
 
-        self.btnChooseProjector = QtWidgets.QPushButton("Choose...")
-        self.btnChooseProjector.clicked.connect(lambda: self._choosePath(self.txtProjectorPath, self.txtPath))
-        layout.addWidget(self.btnChooseProjector, row, 6)
+    def _reloadCaptionPresets(self):
+        selectedName = self.cboCaptionPreset.currentText()
+        self.cboCaptionPreset.clear()
 
-        return row + 1
+        presetsByBackend: dict[str, list[str]] = defaultdict(list)
+        for name, preset in Config.inferCaptionPresets.items():
+            backend = preset.get("backend")
+            if backend in CAPTION_DETECT_BACKENDS:
+                presetsByBackend[backend].append(name)
+
+        for title, backendDef in BackendsCaption.items():
+            if backendDef.name not in CAPTION_DETECT_BACKENDS:
+                continue
+
+            submenu = self.cboCaptionPreset.addSubmenu(title)
+            if presets := presetsByBackend.get(backendDef.name):
+                presets.sort()
+                for name in presets:
+                    self.cboCaptionPreset.addSubmenuItem(submenu, name, "")
+            else:
+                actEmpty = submenu.addAction("No configured caption presets")
+                actEmpty.setEnabled(False)
+
+        self._selectCaptionPreset(selectedName)
+
+    def _selectCaptionPreset(self, selectName: str | None):
+        if selectName:
+            index = self.cboCaptionPreset.findText(selectName)
+        elif self.cboCaptionPreset.count() > 0:
+            index = 0
+        else:
+            index = -1
+
+        self.cboCaptionPreset.setCurrentIndex(index)
+
+
+    @property
+    def isCaptionBackend(self) -> bool:
+        return self.backend == "caption-detect"
 
     @property
     def backendNeedsClasses(self) -> bool:
         backend: BackendDef = self.cboBackend.currentData()
         return "classes" in backend.features
+
 
     @override
     @Slot(int)
@@ -687,15 +730,19 @@ class MaskModelSettings(BaseSettingsWidget):
         for widget in (self.lblClasses, self.txtClasses):
             widget.setEnabled(enabled)
 
-        llama = self.backendType == BackendTypes.LLAMA_CPP
-        for widget in (self.lblProjectorPath, self.txtProjectorPath, self.btnChooseProjector):
-            widget.setEnabled(llama)
+        isCaptionBackend = self.isCaptionBackend
+        for widget in (self.lblCaptionPreset, self.cboCaptionPreset):
+            widget.setEnabled(isCaptionBackend)
+        for widget in (self.lblPath, self.txtPath, self.btnChooseModel):
+            widget.setEnabled(not isCaptionBackend)
 
 
     @override
     def fromDict(self, settings: dict) -> None:
         super().fromDict(settings)
-        self.txtProjectorPath.setText(settings.get("proj_path", ""))
+
+        if self.isCaptionBackend:
+            self._selectCaptionPreset(settings.get("caption_preset"))
 
         if self.backendNeedsClasses:
             classes = ", ".join(settings.get("classes", []))
@@ -705,8 +752,9 @@ class MaskModelSettings(BaseSettingsWidget):
     def toDict(self) -> dict:
         settings = super().toDict()
 
-        if self.backendType == BackendTypes.LLAMA_CPP:
-            settings["proj_path"] = self.txtProjectorPath.text()
+        if self.isCaptionBackend:
+            settings.pop("model_path", None)
+            settings["caption_preset"] = self.cboCaptionPreset.currentText()
 
         if self.backendNeedsClasses:
             classes = (name.strip() for name in self.txtClasses.toPlainText().split(","))
@@ -796,7 +844,6 @@ class ScaleModelSettings(BaseSettingsWidget):
 
         layout.addWidget(QtWidgets.QLabel("Interpolation:"), row, 1)
         layout.addWidget(self.cboInterpUp, row, 2)
-        layout.addWidget(QtWidgets.QLabel("Will use simple interpolation when upscaling until the first threshold defined below."), row, 4, 1, 3)
 
         row += 1
         layout.setRowMinimumHeight(row, 12)
@@ -806,6 +853,10 @@ class ScaleModelSettings(BaseSettingsWidget):
         layout.addWidget(QtWidgets.QLabel("Select model by upscale factor:"), row, 1, 1, 4)
 
         row += 1
+        lblInfo = QtWidgets.QLabel("Will use simple\nupscale interpolation\nuntil the threshold\nof the first level.")
+        qtlib.setFontSize(lblInfo, 0.9)
+        layout.addWidget(lblInfo, row, 0, 3, 1)
+
         self.scaleLevels: list[tuple[QtWidgets.QDoubleSpinBox, QtWidgets.QLineEdit]] = list()
         altPathTarget = None
         for i in range(3):
@@ -829,6 +880,10 @@ class ScaleModelSettings(BaseSettingsWidget):
 
         self._resetValues()
 
+    @override
+    def _buildPaths(self, layout: QtWidgets.QGridLayout, row: int) -> int:
+        return row
+
 
     def _onThresholdChanged(self, value: float, index: int):
         minVal = self.scaleLevels[index-1][0].value() if index > 0 else 1.0
@@ -846,6 +901,25 @@ class ScaleModelSettings(BaseSettingsWidget):
                 level[0].setValue(val)
                 level[1].setText("")
 
+    @override
+    @Slot()
+    def deletePreset(self) -> None:
+        super().deletePreset()
+        presets: dict = getattr(Config, self.configAttr)
+        if presets:
+            return
+
+        presets["Default"] = {
+            self.KEY_BACKEND:       self.DEFAULT_BACKEND,
+            self.KEY_INTERP_UP:     self.DEFAULT_INTERP_UP,
+            self.KEY_INTERP_DOWN:   self.DEFAULT_INTERP_DOWN,
+            self.KEY_LPFILTER:      self.DEFAULT_LPFILTER,
+            self.KEY_LEVELS:        []
+        }
+
+        self.reloadPresetList()
+        ModelSettingsWindow.signals.presetListUpdated.emit(self.configAttr)
+
 
     @override
     def fromDict(self, settings: dict) -> None:
@@ -856,7 +930,7 @@ class ScaleModelSettings(BaseSettingsWidget):
         interpDownIndex = self.cboInterpDown.findText( self.getInterpDown(settings) )
         self.cboInterpDown.setCurrentIndex(interpDownIndex)
 
-        interpUpIndex = self.cboInterpDown.findText( self.getInterpUp(settings) )
+        interpUpIndex = self.cboInterpUp.findText( self.getInterpUp(settings) )
         self.cboInterpUp.setCurrentIndex(interpUpIndex)
 
         lpFilterIndex = self.cboLpFilter.findData( self.getLowPassFilter(settings) )

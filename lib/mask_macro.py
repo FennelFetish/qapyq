@@ -330,8 +330,32 @@ class MaskingMacro:
 
 
 
+class MaskRemoteInferenceContext:
+    NONEXIST = object()
+
+    def __init__(self):
+        from infer.inference_settings import InferencePresetWidget, RemoteInferenceConfig
+        self.getRemoteMaskInferenceConfig = InferencePresetWidget.getRemoteMaskInferenceConfig
+
+        self._remoteConfigs: dict[str, RemoteInferenceConfig | None] = {}
+
+    def resolveConfig(self, hostName: str, maskPresetName: str, maskConfig: dict) -> dict:
+        remoteConfigs = self._remoteConfigs.get(maskPresetName, self.NONEXIST)
+        if remoteConfigs is self.NONEXIST:
+            remoteConfigs = self.getRemoteMaskInferenceConfig(maskConfig)
+            self._remoteConfigs[maskPresetName] = remoteConfigs
+            log = True
+        else:
+            log = False
+
+        return maskConfig if remoteConfigs is None else remoteConfigs.getHostConfig(hostName, log=log)
+
+
 class ChainedMacroRunner:
-    def __init__(self, macro: MaskingMacro, maskPath: str, layers: list[np.ndarray], currentLayerIndex: int = 0):
+    def __init__(
+        self, macro: MaskingMacro, maskPath: str, layers: list[np.ndarray], currentLayerIndex: int = 0, *,
+        remoteInferenceCtx: MaskRemoteInferenceContext | None = None
+    ):
         self.macro = macro
         self.maskPath = maskPath
         self._itOp = iter(macro.operations)
@@ -340,6 +364,8 @@ class ChainedMacroRunner:
         self.layers = layers
         self.shape = layers[0].shape
         self.changed = [False] * len(layers)
+
+        self.remoteInferenceCtx = remoteInferenceCtx
 
 
     def __call__(self, file: str, proc: InferenceProcess):
@@ -383,10 +409,25 @@ class ChainedMacroRunner:
         return InferenceChain.result((self.maskPath, self.layers, self.changed))
 
 
+    def _resolveConfig(self, proc: InferenceProcess, presetName: str, config: dict) -> dict:
+        if self.remoteInferenceCtx is None:
+            from infer.inference_settings import InferencePresetWidget
+            if (remoteConfigs := InferencePresetWidget.getRemoteMaskInferenceConfig(config)) is not None:
+                config = remoteConfigs.getHostConfig(proc.procCfg.hostName)
+        else:
+            config = self.remoteInferenceCtx.resolveConfig(proc.procCfg.hostName, presetName, config)
+
+        return config
+
+
     def queueDetect(self, file: str, proc: InferenceProcess, args: dict):
         preset: str = args.pop("preset")
         threshold: float = args.pop("threshold")
-        config: dict = Config.inferMaskPresets.get(preset)
+
+        try:
+            config: dict = Config.inferMaskPresets[preset]
+        except KeyError:
+            raise ValueError(f"Mask preset not found: {preset!r}")
 
         # 2026-07-21: 'classes' added to args
         try:
@@ -394,10 +435,13 @@ class ChainedMacroRunner:
         except KeyError:
             classes = config.get("classes", [])
 
+        # Resolve caption preset after extracting classes from mask config
+        config = self._resolveConfig(proc, preset, config)
+
         def cbDetect(results: list):
             try:
-                boxes = results[0]["boxes"]
-            except:
+                boxes = results[1]["boxes"]  # results[0] is setup
+            except Exception:
                 raise RuntimeError("Failed to retrieve detection result")
 
             for box in boxes:
@@ -409,13 +453,21 @@ class ChainedMacroRunner:
 
             return InferenceChain.queue(self)
 
+        # Must run setup for registration in proc.currentConfigs and reload if necessary.
+        # Otherwise it keeps a loaded caption backend, and captioning keeps a mask backend.
+        proc.setupMasking(config)
         proc.maskBoxes(config, classes, file)
         return InferenceChain.resultCallback(cbDetect)
 
 
     def queueSegment(self, file: str, proc: InferenceProcess, args: dict):
         preset = args.pop("preset")
-        config: dict = Config.inferMaskPresets.get(preset)
+
+        try:
+            config: dict = Config.inferMaskPresets[preset]
+        except KeyError:
+            raise ValueError(f"Mask preset not found: {preset!r}")
+
         classes = config.get("classes", [])
 
         def cbSegment(results: list):

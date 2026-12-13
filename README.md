@@ -130,8 +130,7 @@ Find more specialized finetuned models on [huggingface.co](https://huggingface.c
     - YOLO/Adetailer detection models
       - Search for YOLO models on [huggingface.co](https://huggingface.co/models?pipeline_tag=object-detection).
     - [Florence-2](https://huggingface.co/collections/microsoft/florence-6669f44df0d87d9c3bfb76de)
-    - [Qwen3-VL](https://huggingface.co/collections/Qwen/qwen3-vl)
-    - [Qwen3.5 (GGUF)](https://huggingface.co/collections/unsloth/qwen35), [Qwen3.6 (GGUF)](https://huggingface.co/collections/unsloth/qwen36)
+    - [Qwen3-VL](https://huggingface.co/collections/Qwen/qwen3-vl), [Qwen3.5 (GGUF)](https://huggingface.co/collections/unsloth/qwen35), [Qwen3.6 (GGUF)](https://huggingface.co/collections/unsloth/qwen36), [Qwen3.8 27B (GGUF)](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF), [Qwen4 (GGUF)](https://huggingface.co/collections/unsloth/qwen4)
   - Segmentation / Background Removal
     - [InSPyReNet](https://github.com/plemeri/InSPyReNet/blob/main/docs/model_zoo.md) (Plus_Ultra)
     - [RMBG-2.0](https://huggingface.co/briaai/RMBG-2.0)
