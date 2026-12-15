@@ -1,8 +1,11 @@
 # Image
 opencv-python-headless
-pillow
-pillow-jxl-plugin
 numpy
+
+# Pillow 13.0 dropped support for Python 3.10
+pillow<13.0; python_version <= "3.10"
+pillow; python_version > "3.10"
+pillow-jxl-plugin
 
 # Video
 av
