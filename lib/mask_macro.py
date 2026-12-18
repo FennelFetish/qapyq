@@ -44,7 +44,7 @@ class MacroOp(Enum):
 
     Macro           = auto()    # name
     Detect          = auto()    # preset, color, threshold, classes
-    Segment         = auto()    # preset, color
+    Segment         = auto()    # preset, color, (threshold), (classes)
 
     #ClearVram       = auto()    # ??
 
@@ -339,7 +339,7 @@ class MaskRemoteInferenceContext:
 
         self._remoteConfigs: dict[str, RemoteInferenceConfig | None] = {}
 
-    def resolveConfig(self, hostName: str, maskPresetName: str, maskConfig: dict) -> dict:
+    def resolveConfig(self, hostName: str, maskPresetName: str, maskConfig: dict) -> tuple[dict, bool]:
         remoteConfigs = self._remoteConfigs.get(maskPresetName, self.NONEXIST)
         if remoteConfigs is self.NONEXIST:
             remoteConfigs = self.getRemoteMaskInferenceConfig(maskConfig)
@@ -348,10 +348,15 @@ class MaskRemoteInferenceContext:
         else:
             log = False
 
-        return maskConfig if remoteConfigs is None else remoteConfigs.getHostConfig(hostName, log=log)
+        if remoteConfigs is None:
+            return maskConfig, False
+        return remoteConfigs.getHostConfig(hostName, log=log), True
+
 
 
 class ChainedMacroRunner:
+    """Runs macros that contain inference ops (detect/segment)."""
+
     def __init__(
         self, macro: MaskingMacro, maskPath: str, layers: list[np.ndarray], currentLayerIndex: int = 0, *,
         remoteInferenceCtx: MaskRemoteInferenceContext | None = None
@@ -409,13 +414,26 @@ class ChainedMacroRunner:
         return InferenceChain.result((self.maskPath, self.layers, self.changed))
 
 
-    def _resolveConfig(self, proc: InferenceProcess, presetName: str, config: dict) -> dict:
+    def _setupDetect(self, proc: InferenceProcess, presetName: str, config: dict) -> dict:
+        # Context only used for batch tasks
         if self.remoteInferenceCtx is None:
             from infer.inference_settings import InferencePresetWidget
             if (remoteConfigs := InferencePresetWidget.getRemoteMaskInferenceConfig(config)) is not None:
                 config = remoteConfigs.getHostConfig(proc.procCfg.hostName)
+                captionPreset = True
+            else:
+                captionPreset = False
         else:
-            config = self.remoteInferenceCtx.resolveConfig(proc.procCfg.hostName, presetName, config)
+            config, captionPreset = self.remoteInferenceCtx.resolveConfig(proc.procCfg.hostName, presetName, config)
+
+        # Must run setup for registration in proc.currentConfigs 'LLM' slot and reload if necessary.
+        # Otherwise it keeps a loaded caption backend, and captioning keeps a mask backend.
+        # Non-caption presets never reload the inference subprocess: Multiple masking models can be loaded in a macro.
+        # In contrast to other backend types where the config is constant for a batch task and can be prepared once with `proc.setup...()`,
+        # batch masking does not prepare the backends because the args are per-op, not per-preset, and may change during execution.
+        # Args are explicitly passed with proc.maskBoxes()/proc.mask() which load the backend lazily.
+        if captionPreset:
+            proc.setupMasking(config)
 
         return config
 
@@ -433,52 +451,54 @@ class ChainedMacroRunner:
         try:
             classes: list[str] = args.pop("classes")
         except KeyError:
-            classes = config.get("classes", [])
+            classes = config.get("classes") or []
 
         # Resolve caption preset after extracting classes from mask config
-        config = self._resolveConfig(proc, preset, config)
+        config = self._setupDetect(proc, preset, config)
 
-        def cbDetect(results: list):
+        def cbDetect(results: list[dict]):
             try:
-                boxes = results[1]["boxes"]  # results[0] is setup
+                boxes = results[-1]["boxes"]  # May contain result of setupMasking() at index 0
             except Exception:
                 raise RuntimeError("Failed to retrieve detection result")
 
+            inClasses = set(classes).__contains__ if classes else lambda x: True
             for box in boxes:
-                name = box["name"]
-                if box["confidence"] < threshold or (classes and name not in classes):
+                if box["confidence"] < threshold or not inClasses(box["name"]):
                     continue
                 self.layers[self.layerIndex] = mask_ops.DetectMaskOperation.operate(self.layers[self.layerIndex], box, **args)
                 self.changed[self.layerIndex] = True
 
             return InferenceChain.queue(self)
 
-        # Must run setup for registration in proc.currentConfigs and reload if necessary.
-        # Otherwise it keeps a loaded caption backend, and captioning keeps a mask backend.
-        proc.setupMasking(config)
         proc.maskBoxes(config, classes, file)
         return InferenceChain.resultCallback(cbDetect)
 
 
     def queueSegment(self, file: str, proc: InferenceProcess, args: dict):
         preset = args.pop("preset")
+        threshold = args.pop("threshold", 0.0)
 
         try:
             config: dict = Config.inferMaskPresets[preset]
         except KeyError:
             raise ValueError(f"Mask preset not found: {preset!r}")
 
-        classes = config.get("classes", [])
+        # 2026-12-17: optional 'classes' added to args
+        classes: list[str] = args.pop("classes", None)
+        if classes is None:
+            classes = config.get("classes") or []
 
         def cbSegment(results: list):
             try:
                 maskBytes = results[0]["mask"]
-            except:
+            except Exception:
                 raise RuntimeError("Failed to retrieve segmentation result")
 
             self.layers[self.layerIndex] = mask_ops.SegmentMaskOperation.operate(self.layers[self.layerIndex], maskBytes, **args)
             self.changed[self.layerIndex] = True
             return InferenceChain.queue(self)
 
-        proc.mask(config, classes, file)
+        # No setupMasking needed since caption models can't be used here
+        proc.mask(config, threshold, classes, file)
         return InferenceChain.resultCallback(cbSegment)

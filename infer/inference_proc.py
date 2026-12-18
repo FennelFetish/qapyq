@@ -338,11 +338,12 @@ class InferenceProcess(QObject):
             "sysPrompt": sysPrompt
         })
 
-    def mask(self, config: dict, classes: list[str], imgPath: str) -> bytes:
+    def mask(self, config: dict, threshold: float, classes: list[str], imgPath: str) -> bytes:
         config = self.procCfg.translateConfig(config, ["model_path", "proj_path"])
         return self._queryKey("mask", {
             "cmd": "mask",
             "config": config,
+            "threshold": threshold,
             "classes": classes,
             "img": imgPath
         })

@@ -122,12 +122,20 @@ class MaskToolBar(QtWidgets.QToolBar):
         self.cboOperation = MenuComboBox("Operations")
         self.cboOperation.currentIndexChanged.connect(self.onOpChanged)
         self.opLayout.addWidget(self.cboOperation)
+
         self._reloadOps()
-        ModelSettingsWindow.signals.presetListUpdated.connect(self._reloadOps)
+        ModelSettingsWindow.signals.presetListUpdated.connect(self._onPresetsChanged)
+        ModelSettingsWindow.signals.presetUpdated.connect(self._onPresetsChanged)
 
         group = QtWidgets.QGroupBox("Operations")
         group.setLayout(self.opLayout)
         return group
+
+
+    @Slot(str)
+    def _onPresetsChanged(self, configAttr: str):
+        if configAttr == "inferMaskPresets":
+            self._reloadOps()
 
     @Slot()
     def _reloadOps(self):
@@ -153,7 +161,7 @@ class MaskToolBar(QtWidgets.QToolBar):
             "cond_regions": mask_ops.RegionConditionMaskOperation
         }
 
-        # Try to keep existing ops and their current settings.
+        # Try to keep existing ops and their current settings. Detect/Segment ops are always rebuilt with initial settings.
         newOps = dict()
         for key, cls in opClasses.items():
             newOps[key] = self.ops.pop(key, None) or cls(self.maskTool)
@@ -177,7 +185,6 @@ class MaskToolBar(QtWidgets.QToolBar):
             self.cboOperation.addItem("Normalize", "normalize")
             self.cboOperation.addItem("Quantize", "quantize")
             self.cboOperation.addItem("Morphology", "morph")
-            #self.cboOperation.addItem("Linear Gradient", "gradient_linear")
             self.cboOperation.addItem("Gaussian Blur", "blur_gauss")
             self.cboOperation.addItem("Blend Layers", "blend_layers")
 

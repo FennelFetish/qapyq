@@ -24,7 +24,7 @@ class InspyrenetMask:
         pass
 
 
-    def mask(self, imgFile: ImageFile, classes: list[str]) -> bytes:
+    def mask(self, imgFile: ImageFile, threshold: float, classes: list[str]) -> bytes:
         mat = imgFile.openCvMat(rgb=True, forceRGB=True)
         mask: np.ndarray = self.model.process(mat, type="map")
         return mask[..., 0].tobytes()

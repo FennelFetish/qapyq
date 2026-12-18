@@ -34,7 +34,7 @@ class BriaRmbgMask:
 
 
     @torch.inference_mode()
-    def mask(self, imgFile: ImageFile, classes: list[str]) -> bytes:
+    def mask(self, imgFile: ImageFile, threshold: float, classes: list[str]) -> bytes:
         image = imgFile.openPIL(forceRGB=True)
         wOrig, hOrig = image.size
         image = self.scaleImage(image)

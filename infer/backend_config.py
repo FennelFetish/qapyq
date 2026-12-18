@@ -112,8 +112,9 @@ BackendsMask = {
     "BriaAI RMBG-2.0":          BackendDef("bria-rmbg",         BackendTypes.TRANSFORMERS),
     "Florence-2 Detect":        BackendDef("florence2-detect",  BackendTypes.TRANSFORMERS,      features={"classes"}),
     "Florence-2 Segment":       BackendDef("florence2-segment", BackendTypes.TRANSFORMERS,      features={"classes"}),
-    "Inspyrenet RemBg":         BackendDef("inspyrenet",        BackendTypes.TORCH, BackendPathModes.FILE),
-    "Yolo Detect":              BackendDef("yolo-detect",       BackendTypes.ULTRALYTICS,       features={"classes"})
+    "Inspyrenet RemBg":         BackendDef("inspyrenet",        BackendTypes.TORCH,                                                 pathMode=BackendPathModes.FILE),
+    "SAM3":                     BackendDef("sam3",              BackendTypes.ONNX,              features={"classes","threshold"},   pathMode=BackendPathModes.FOLDER),
+    "Yolo Detect":              BackendDef("yolo-detect",       BackendTypes.ULTRALYTICS,       features={"classes","threshold"})
 }
 
 BackendsUpscale = {
@@ -254,6 +255,9 @@ class BackendLoader:
                 from .mask.llamacpp_detect import QwenDetectBackend
                 config["draft_tokens"] = 5
                 return QwenDetectBackend(config, image_min_tokens=1024)
+            case "sam3":
+                from .mask.sam3 import Sam3Mask
+                return Sam3Mask(config)
             case "yolo-detect":
                 from .mask.yolo import YoloMask
                 return YoloMask(config)

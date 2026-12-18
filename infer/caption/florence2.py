@@ -191,7 +191,7 @@ class Florence2Backend(CaptionBackend):
             }
 
 
-    def mask(self, imgFile: ImageFile, classes: list[str]):
+    def mask(self, imgFile: ImageFile, threshold: float, classes: list[str]):
         image = imgFile.openPIL(forceRGB=True)
         w, h = image.size
 

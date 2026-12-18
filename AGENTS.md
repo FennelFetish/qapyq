@@ -47,6 +47,8 @@ separately.
 
 ## Entry points
 
+All run scripts `cd` to the installation folder so relative paths work.
+
 - **`main.py`** — GUI. `SingleInstanceServer` (a `QLocalServer` named `qapyq-single-instance`) forwards
   `sys.argv` paths from a second launch into the running instance. `initLogging()` tees stdout/stderr
   into `./last.log` and preserves the real `fileno()` so subprocess pipes inherit correctly. Also applies
@@ -380,7 +382,7 @@ shared progress bars. Each task tab implements `getConfirmOps()` (bullets + "nee
 - `tag/` — `tag.py` (base: thresholds, video batching, adaptive thresholding), `wd.py`, `pixai.py`
   (v0.9, ONNX), `pixai_v1.py` (v1.0, transformers/torch), `joytag.py` + `JoytagModels.py`
   (a **vendored upstream** model definition — not qapyq code, except for the attention backend fix; see the file header).
-- `mask/` — `yolo.py` (detection), `briarmbg.py`, `inspyrenet.py` (segmentation), `llamacpp_detect.py`
+- `mask/` — `yolo.py` (detection), `briarmbg.py`, `inspyrenet.py`, `sam3.py` (segmentation), `llamacpp_detect.py`
   (`LlamaCppDetectBackend` and `QwenDetectBackend` for Qwen 3.5/3.8/4 grounding).
 - `misc/` — `upscale.py` (spandrel, tiled), `vae.py` (diffusers, per-family config), `tokens.py`
   (CLIP tokenizer; cannot be named `tokenize.py` because it shadows the stdlib module).
@@ -455,7 +457,6 @@ Reuse before adding: path templates come from `Config.exportPresets`, target siz
 - `Service` handlers must be defined in the concrete class's own `__dict__` — they are not inherited.
 - **The worker caches backends by `model_path` only.** `mask` / `maskBoxes` / `getDetectClasses` do not
   reload from the config's `backend` field — they query whatever backend is loaded for that model path.
-  Always call `setupMasking` first; this is why `ChainedMacroRunner.queueDetect` calls it.
 - The mask undo history stores the raw array first and a PNG-compressed copy asynchronously; undoing
   also disables that step in any macro currently being recorded.
 
@@ -516,7 +517,7 @@ here.
 - Dev happens inside a Docker container: bare Ubuntu 26.04 LTS, user `ubuntu`
   (uid 1000). The project is bind-mounted from the host at /data/qapyq.
 - The container is headless: run GUI imports/tests with `QT_QPA_PLATFORM=offscreen`.
-- Only the GUI requirements are installed into the venv.
+- The container's venv is separate from the host's and uses Python 3.14. All components for the CPU platform are installed.
 - **Do NOT commit** until the user has run and tested the changes on the
   HOST. Make the changes, verify in the container, then wait for the user's go-ahead before committing.
 - **Do NOT stage files** to allow viewing the diff vs. other stages files.
@@ -564,6 +565,10 @@ here.
   i.e. the paren-free form (e.g. `while chunk := f.read(8192):`). Use it where it makes the code more concise;
   don't force it where plain code is clearer.
 - Avoid allocation of temporary objects. E.g. use defaultdict: `groups[k].append(x)` instead of `groups.setdefault(k, []).append(x)`.
+- Instead of adding checks at every layer, let code crash and fail loudly when preconditions aren't met or assumptions are violated.
+  Example: Every inference preset has a "backend" key. Let a violation crash with `preset["backend"]` instead of `preset.get("backend")`.
+  In other places, assertions can be used as documentation. AssertionErrors must be unreachable, but they guide development.
+- Do not defend against manual edits of the config file.
 - Prefer full churn over shims: when a signature or data model changes, update every call site instead of adding
   optional parameters, aliases, or `None`-fallback compatibility paths. Solo project: no merge conflicts to fear,
   no external consumers to protect. A second way to do the same thing is permanent complexity, while a clean break is one commit.

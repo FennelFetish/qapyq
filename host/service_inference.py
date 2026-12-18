@@ -85,8 +85,9 @@ class InferenceService(Service):
     @msghandler("mask")
     def mask(self, msg: dict):
         imgFile = ImageFile.fromMsg(msg)
+        threshold = msg.get("threshold", 0.0)
         classes = msg["classes"]
-        mask = self.backendLoader.getBackend(msg["config"]).mask(imgFile, classes)
+        mask = self.backendLoader.getBackend(msg["config"]).mask(imgFile, threshold, classes)
         return {
             "cmd": msg["cmd"],
             "img": msg["img"],

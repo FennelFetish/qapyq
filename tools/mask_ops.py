@@ -1,3 +1,7 @@
+from __future__ import annotations
+import copy
+from collections import Counter
+from typing import TYPE_CHECKING
 from typing_extensions import override
 from PySide6.QtCore import Qt, Signal, Slot, QPointF, QRectF, QSignalBlocker, QRunnable, QObject, QThreadPool
 from PySide6.QtGui import QPainter, QPen, QBrush, QColor, QLinearGradient
@@ -5,11 +9,14 @@ from PySide6 import QtWidgets
 import cv2 as cv
 import numpy as np
 from config import Config
-from ui.imgview import ImgView
 import lib.mask_macro as mask_macro
 import lib.qtlib as qtlib
 from lib.filelist import DataKeys
+from infer.backend_config import BackendsMask, backendDefForName
 
+if TYPE_CHECKING:
+    from tools.mask import MaskItem
+    from ui.imgview import ImgView
 
 
 # Use OpenCV's GrabCut for bounding box -> segmentation conversion.
@@ -29,11 +36,11 @@ class MaskOperation(QtWidgets.QWidget):
         self._origCursor = None
 
     @property
-    def maskItem(self):
+    def maskItem(self) -> MaskItem:
         return self.maskTool.maskItem
 
     @property
-    def imgview(self):
+    def imgview(self) -> ImgView:
         return self.maskTool._imgview
 
 
@@ -78,7 +85,7 @@ class MaskOperation(QtWidgets.QWidget):
         if visible and self._altCursor:
             cursor = self._altCursor
 
-        self.maskTool._imgview.setCursor(cursor)
+        self.imgview.setCursor(cursor)
 
 
 
@@ -370,7 +377,7 @@ class MagicDrawMaskOperation(MaskOperation):
         loDiff = self.spinLowerDiff.value() * 255.0
 
         # TODO: Convert image to array in onEnabled
-        pixmap = self.maskTool._imgview.image.pixmap()
+        pixmap = self.imgview.image.pixmap()
         cutX, cutY = x-r, y-r
         cutSize = 2*r
         cut = pixmap.copy(cutX, cutY, cutSize, cutSize).toImage()
@@ -401,7 +408,7 @@ class MagicDrawMaskOperation(MaskOperation):
         loDiff = self.spinLowerDiff.value() * 255.0
 
         # TODO: Convert image to array in onEnabled
-        pixmap = self.maskTool._imgview.image.pixmap()
+        pixmap = self.imgview.image.pixmap()
         cutX, cutY = x-r, y-r
         cutSize = 2*r
         cut = pixmap.copy(cutX, cutY, cutSize, cutSize).toImage()
@@ -1242,7 +1249,7 @@ class DetectPadMaskOperation(MaskOperation):
         tolerance8Bit = round(tolerance*255)
         fillColor8Bit = round(fillColor*255)
 
-        image = qtlib.qimageToNumpy( self.maskTool._imgview.image.pixmap().toImage() ) # BGR
+        image = qtlib.qimageToNumpy( self.imgview.image.pixmap().toImage() ) # BGR
 
         mat = self.maskItem.toNumpy()
         mat = self.operate(mat, image, minColor8Bit, maxColor8Bit, tolerance8Bit, fillColor8Bit)
@@ -1539,7 +1546,7 @@ class MacroMaskOperation(MaskOperation):
 
     @override
     def onMousePress(self, pos, pressure: float, alt=False):
-        imgPath = self.maskTool._imgview.image.filepath
+        imgPath = self.imgview.image.filepath
         if not imgPath:
             return
 
@@ -1548,7 +1555,7 @@ class MacroMaskOperation(MaskOperation):
             self.maskTool.tab.statusBar().showColoredMessage("Cannot run macros while recording macros", False)
             return
 
-        layerIndex = self.maskTool.layers.index(self.maskTool.maskItem)
+        layerIndex = self.maskTool.layers.index(self.maskItem)
 
         task = MacroMaskTask(self.macroPath, self.macroName, imgPath, layerIndex, self.maskTool.layers)
         task.signals.done.connect(self.onDone)
@@ -1561,7 +1568,7 @@ class MacroMaskOperation(MaskOperation):
         self.maskTool.setEdited()
 
     @Slot()
-    def onDone(self, imgPath: str, macroName: str, layerItems: list, layerMats: list[np.ndarray], layerChanged: list[bool]):
+    def onDone(self, imgPath: str, macroName: str, layerItems: list[MaskItem], layerMats: list[np.ndarray], layerChanged: list[bool]):
         self.running = False
         historyTitle = f"Macro ({macroName})"
 
@@ -1574,7 +1581,7 @@ class MacroMaskOperation(MaskOperation):
         # TODO: If only one layer is returned, always apply that one to current layer without modifying/adding/deleting other layers?
         #       Though, there are use cases where this interferes.
 
-        for item, mat, changed in zip(layerItems, layerMats, layerChanged):
+        for item, mat, changed in zip(layerItems, layerMats, layerChanged, strict=False):
             if changed:
                 item.fromNumpy(mat)
                 item.addHistory(historyTitle, mat)
@@ -1591,7 +1598,7 @@ class MacroMaskOperation(MaskOperation):
                 layerItems.append(maskItem)
         elif layerDiff < 0:
             for i in range(-layerDiff):
-                del layerItems[-1]
+                layerItems.pop()
 
         filelist = self.maskTool.tab.filelist
         filelist.setData(imgPath, DataKeys.MaskLayers, layerItems)
@@ -1607,7 +1614,7 @@ class MacroMaskOperation(MaskOperation):
 
         self.maskTool.tab.statusBar().showColoredMessage(f"Finished macro: {macroName}", True)
 
-    @Slot()
+    @Slot(str)
     def onFail(self, msg: str):
         self.running = False
         self.maskTool.tab.statusBar().showColoredMessage(f"Macro failed: {msg}", False, 0)
@@ -1620,6 +1627,10 @@ class DetectMaskOperation(MaskOperation):
         super().__init__(maskTool)
         self.preset = preset
         self.running = False
+
+        config: dict = Config.inferMaskPresets[preset]
+        backendDef = backendDefForName(BackendsMask, config["backend"])
+        features = backendDef.features if backendDef is not None else ()
 
         layout = QtWidgets.QGridLayout()
         layout.setContentsMargins(1, 1, 1, 1)
@@ -1635,32 +1646,35 @@ class DetectMaskOperation(MaskOperation):
         layout.addWidget(self.spinColor, row, 1)
 
         row += 1
+        lblThreshold = QtWidgets.QLabel("Threshold:")
         self.spinThreshold = QtWidgets.QDoubleSpinBox()
         self.spinThreshold.setRange(0.0, 1.0)
         self.spinThreshold.setSingleStep(0.1)
         self.spinThreshold.setValue(0.4)
-        layout.addWidget(QtWidgets.QLabel("Threshold:"), row, 0)
+        layout.addWidget(lblThreshold, row, 0)
         layout.addWidget(self.spinThreshold, row, 1)
+
+        if "threshold" not in features:
+            lblThreshold.setEnabled(False)
+            self.spinThreshold.setEnabled(False)
+            self.spinThreshold.setValue(0.0)
 
         row += 1
         layout.addWidget(QtWidgets.QLabel("Classes:"), row, 0)
 
         btnGetClasses = QtWidgets.QPushButton("Retrieve")
+        btnGetClasses.setMaximumHeight(22)
         btnGetClasses.clicked.connect(self.retrieveClassNames)
         layout.addWidget(btnGetClasses, row, 1)
 
         row += 1
-        classes = ", ".join( Config.inferMaskPresets[self.preset].get("classes") )
+        classes = ", ".join(config.get("classes", ()))
         self.txtClasses = QtWidgets.QPlainTextEdit()
         self.txtClasses.setPlainText(classes)
         layout.addWidget(self.txtClasses, row, 0, 1, 2)
 
         self.setLayout(layout)
 
-    @property
-    def classes(self) -> list[str]:
-        classes = (name.strip() for name in self.txtClasses.toPlainText().split(","))
-        return [name for name in classes if name]
 
     @Slot()
     def retrieveClassNames(self):
@@ -1672,13 +1686,13 @@ class DetectMaskOperation(MaskOperation):
         QThreadPool.globalInstance().start(task)
         self.maskTool.tab.statusBar().showMessage("Loading detection model...", 0)
 
-    @Slot()
+    @Slot(list)
     def onRetrieveClassesDone(self, classes: list[str]):
         text = ", ".join(classes)
         self.txtClasses.setPlainText(text)
         self.maskTool.tab.statusBar().showColoredMessage(f"Retrieved {len(classes)} classes", True)
 
-    @Slot()
+    @Slot(str)
     def onRetrieveClassesFail(self, msg: str):
         self.maskTool.tab.statusBar().showColoredMessage(f"Failed to retrieve classes: {msg}", False, 0)
         print(msg)
@@ -1703,11 +1717,13 @@ class DetectMaskOperation(MaskOperation):
             return
         self.running = True
 
-        imgPath = self.maskTool._imgview.image.filepath
-        color = 0.0 if alt else self.spinColor.value()
-        config = Config.inferMaskPresets[self.preset]
+        imgPath   = self.imgview.image.filepath
+        config    = Config.inferMaskPresets[self.preset]
+        color     = 0.0 if alt else self.spinColor.value()
+        threshold = self.spinThreshold.value()
+        classes   = [name for c in self.txtClasses.toPlainText().split(",") if (name := c.strip())]
 
-        task = MaskTask(MaskTask.MODE_DETECT, self.maskTool.maskItem, config, self.classes, imgPath, color)
+        task = MaskTask(MaskTask.MODE_DETECT, self.maskItem, imgPath, config, color, threshold, classes)
         task.signals.loaded.connect(self.onLoaded)
         task.signals.done.connect(self.onDone)
         task.signals.fail.connect(self.onFail)
@@ -1723,25 +1739,22 @@ class DetectMaskOperation(MaskOperation):
         self.maskTool.tab.statusBar().showMessage("Detecting boxes...", 0)
 
     @Slot()
-    def onDone(self, maskItem, imgPath: str, color: float, boxes: list[dict]):
+    def onDone(self, maskItem: MaskItem, imgPath: str, color: float, threshold: float | None, classes: list[str] | None, boxes: list[dict]):
         self.running = False
 
+        assert (threshold is not None) and (classes is not None)
+
         colorFill = round(color * 255)
-        threshold = self.spinThreshold.value()
-        classes = self.classes
+        inClasses = set(classes).__contains__ if classes else lambda x: True
 
         mat = maskItem.toNumpy()
 
-        detections = {}
-        detectionsApplied = 0
+        detections = Counter()
         for box in boxes:
             name = box["name"]
-            if box["confidence"] < threshold or (classes and name not in classes):
-                continue
-
-            detections[name] = detections.get(name, 0) + 1
-            detectionsApplied += 1
-            mat = self.operate(mat, box, colorFill)
+            if box["confidence"] >= threshold and inClasses(name):
+                detections[name] += 1
+                mat = self.operate(mat, box, colorFill)
 
         maskItem.fromNumpy(mat)
 
@@ -1749,22 +1762,23 @@ class DetectMaskOperation(MaskOperation):
         macroItem = self.maskTool.macro.addOperation(mask_macro.MacroOp.Detect, preset=self.preset, color=colorFill, threshold=threshold, classes=classes)
         historyTitle = f"Detect ({color:.2f})"
         maskItem.addHistory(historyTitle, mat, macroItem)
-        if maskItem == self.maskItem:
+        if maskItem is self.maskItem:
             self.maskTool._toolbar.setHistory(maskItem)
             self.maskTool.setEdited()
 
         # Status bar message
         if len(boxes):
-            msg = f"{len(boxes)} detections, {detectionsApplied} applied"
+            msg = f"{len(boxes)} detections, {sum(detections.values())} applied"
             if detections:
-                detections = ", ".join(f"{count}x {name}" for name, count in detections.items())
+                detections = sorted(detections.items(), key=lambda x: (-x[1], x[0]))
+                detections = ", ".join(f"{count}x {name}" for name, count in detections)
                 msg += f": {detections}"
         else:
             msg = "No detections"
 
         self.maskTool.tab.statusBar().showColoredMessage(msg, True, 0)
 
-    @Slot()
+    @Slot(str)
     def onFail(self, msg: str):
         self.running = False
         self.maskTool.tab.statusBar().showColoredMessage(f"Detection failed: {msg}", False, 0)
@@ -1777,6 +1791,10 @@ class SegmentMaskOperation(MaskOperation):
         super().__init__(maskTool)
         self.preset = preset
         self.running = False
+
+        config: dict = Config.inferMaskPresets[preset]
+        backendDef = backendDefForName(BackendsMask, config["backend"])
+        features = backendDef.features if backendDef is not None else ()
 
         layout = QtWidgets.QGridLayout()
         layout.setContentsMargins(1, 1, 1, 1)
@@ -1791,13 +1809,21 @@ class SegmentMaskOperation(MaskOperation):
         layout.addWidget(QtWidgets.QLabel("Color:"), row, 0)
         layout.addWidget(self.spinColor, row, 1)
 
-        config = Config.inferMaskPresets[self.preset]
-        if "classes" in config:
+        if "threshold" in features:
+            row += 1
+            self.spinThreshold = QtWidgets.QDoubleSpinBox()
+            self.spinThreshold.setRange(0.5, 1.0)  # NOTE: SAM3 is the only segmentation backend with threshold. Graphs have a minimum of 0.5 built-in.
+            self.spinThreshold.setSingleStep(0.1)
+            self.spinThreshold.setValue(0.5)
+            layout.addWidget(QtWidgets.QLabel("Threshold:"), row, 0)
+            layout.addWidget(self.spinThreshold, row, 1)
+
+        if "classes" in features:
             row += 1
             layout.addWidget(QtWidgets.QLabel("Classes:"), row, 0)
 
             row += 1
-            classes = ", ".join(config["classes"])
+            classes = ", ".join(config.get("classes", ()))
             self.txtClasses = QtWidgets.QPlainTextEdit()
             self.txtClasses.setPlainText(classes)
             qtlib.setTextEditHeight(self.txtClasses, 3)
@@ -1806,11 +1832,14 @@ class SegmentMaskOperation(MaskOperation):
         self.setLayout(layout)
 
     @property
-    def classes(self) -> list[str]:
+    def threshold(self) -> float | None:
+        return self.spinThreshold.value() if hasattr(self, "spinThreshold") else None
+
+    @property
+    def classes(self) -> list[str] | None:
         if not hasattr(self, "txtClasses"):
-            return []
-        classes = (name.strip() for name in self.txtClasses.toPlainText().split(","))
-        return [name for name in classes if name]
+            return None
+        return [name for c in self.txtClasses.toPlainText().split(",") if (name := c.strip())]
 
     @staticmethod
     def operate(mat: np.ndarray, maskBytes: bytes, color: float) -> np.ndarray:
@@ -1822,6 +1851,7 @@ class SegmentMaskOperation(MaskOperation):
         if color < 0.9999:
             resultFloat = result.astype(np.float32)
             resultFloat *= color
+            np.round(resultFloat, out=resultFloat)
             result = resultFloat.astype(np.uint8)
 
         np.maximum(mat, result, out=mat)
@@ -1833,11 +1863,11 @@ class SegmentMaskOperation(MaskOperation):
             return
         self.running = True
 
-        imgPath = self.maskTool._imgview.image.filepath
-        color = self.spinColor.value()
-        config = Config.inferMaskPresets[self.preset]
+        imgPath = self.imgview.image.filepath
+        config  = Config.inferMaskPresets[self.preset]
+        color   = self.spinColor.value()
 
-        task = MaskTask(MaskTask.MODE_SEGMENT, self.maskItem, config, self.classes, imgPath, color)
+        task = MaskTask(MaskTask.MODE_SEGMENT, self.maskItem, imgPath, config, color, self.threshold, self.classes)
         task.signals.loaded.connect(self.onLoaded)
         task.signals.done.connect(self.onDone)
         task.signals.fail.connect(self.onFail)
@@ -1853,23 +1883,29 @@ class SegmentMaskOperation(MaskOperation):
         self.maskTool.tab.statusBar().showMessage("Generating segmentation mask...", 0)
 
     @Slot()
-    def onDone(self, maskItem, imgPath: str, color: float, maskBytes: bytes):
+    def onDone(self, maskItem: MaskItem, imgPath: str, color: float, threshold: float | None, classes: list[str] | None, maskBytes: bytes):
         self.running = False
 
         mat = maskItem.toNumpy()
         mat = self.operate(mat, maskBytes, color)
         maskItem.fromNumpy(mat)
 
-        macroItem = self.maskTool.macro.addOperation(mask_macro.MacroOp.Segment, preset=self.preset, color=color)
+        macroArgs = {}
+        if threshold is not None:
+            macroArgs["threshold"] = threshold
+        if classes is not None:
+            macroArgs["classes"] = classes
+
+        macroItem = self.maskTool.macro.addOperation(mask_macro.MacroOp.Segment, preset=self.preset, color=color, **macroArgs)
         historyTitle = f"Segmentation ({color:.2f})"
         maskItem.addHistory(historyTitle, mat, macroItem)
-        if maskItem == self.maskItem:
+        if maskItem is self.maskItem:
             self.maskTool._toolbar.setHistory(maskItem)
             self.maskTool.setEdited()
 
         self.maskTool.tab.statusBar().showColoredMessage("Segmentation finished", True)
 
-    @Slot()
+    @Slot(str)
     def onFail(self, msg: str):
         self.running = False
         self.maskTool.tab.statusBar().showColoredMessage(f"Segmentation failed: {msg}", False, 0)
@@ -1883,20 +1919,21 @@ class MaskTask(QRunnable):
 
     class Signals(QObject):
         loaded = Signal()
-        done = Signal(object, str, float, object)
+        done = Signal(object, str, float, object, object, object)  # MaskItem, file, color, threshold|None, classes|None, result
         fail = Signal(str)
 
-    def __init__(self, mode: str, maskItem, config: dict, classes: list[str], imgPath: str, color: float):
+    def __init__(self, mode: str, maskItem: MaskItem, imgPath: str, config: dict, color: float, threshold: float | None, classes: list[str] | None):
         super().__init__()
         self.setAutoDelete(False)
 
-        self.signals  = self.Signals()
-        self.mode     = mode
-        self.maskItem = maskItem
-        self.config   = config
-        self.classes  = classes
-        self.imgPath  = imgPath
-        self.color    = color
+        self.signals    = self.Signals()
+        self.mode       = mode
+        self.maskItem   = maskItem
+        self.imgPath    = imgPath
+        self.config     = copy.deepcopy(config)
+        self.color      = color
+        self.threshold  = threshold
+        self.classes    = None if classes is None else classes.copy()
 
         from infer.inference_settings import InferencePresetWidget
         self.remoteConfigs = InferencePresetWidget.getRemoteMaskInferenceConfig(config)
@@ -1913,10 +1950,12 @@ class MaskTask(QRunnable):
 
         def check(file: str, proc: InferenceProcess):
             config = getConfig(proc, False)
+            classes = [] if self.classes is None else self.classes
             if self.mode == self.MODE_DETECT:
-                return lambda: proc.maskBoxes(config, self.classes, file)
+                return lambda: proc.maskBoxes(config, classes, file)
             else:
-                return lambda: proc.mask(config, self.classes, file)
+                threshold = 0.0 if self.threshold is None else self.threshold
+                return lambda: proc.mask(config, threshold, classes, file)
 
         try:
             with Inference().createSession(1) as session:
@@ -1928,11 +1967,12 @@ class MaskTask(QRunnable):
                         raise exception
 
                     if self.mode == self.MODE_DETECT:
-                        result = results[0].get("boxes")
+                        result = results[0]["boxes"]
                     else:
-                        result = results[0].get("mask")
+                        result = results[0]["mask"]
 
-                self.signals.done.emit(self.maskItem, self.imgPath, self.color, result)
+                self.signals.done.emit(self.maskItem, self.imgPath, self.color, self.threshold, self.classes, result)
+
         except Exception as ex:
             import traceback
             traceback.print_exc()
@@ -2002,7 +2042,7 @@ class RetrieveDetectionClassesTask(QRunnable):
 
     @Slot()
     def run(self):
-        if self.config.get("backend") == "caption-detect":
+        if self.config["backend"] == "caption-detect":
             self.signals.fail.emit("Caption backends don't have classes for detection tasks. Use any prompt.")
             return
 

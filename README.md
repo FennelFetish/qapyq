@@ -9,17 +9,17 @@
 
 ![Screenshot of qapyq with its 5 windows open.](https://www.alchemists.ch/qapyq/overview-3.jpg)
 
-<a href="https://camo.githubusercontent.com/059f5cef1671955473d5d3e096263cf85910a2d52094c389b2924cca1b1a33c5/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f647261672d6e2d64726f702e676966"><img alt="Edit captions quickly with drag-and-drop support" src="https://camo.githubusercontent.com/059f5cef1671955473d5d3e096263cf85910a2d52094c389b2924cca1b1a33c5/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f647261672d6e2d64726f702e676966" width="30%"></img></a>
-<a href="https://camo.githubusercontent.com/71df5556ba81a944f3a28ed3760644b6f7c0c455b4ed639a80418b51d0cae704/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f7461675f6d75742d6578636c75736976652e676966"><img alt="Select one-of-many" src="https://camo.githubusercontent.com/71df5556ba81a944f3a28ed3760644b6f7c0c455b4ed639a80418b51d0cae704/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f7461675f6d75742d6578636c75736976652e676966" width="30%"></img></a>
-<a href="https://camo.githubusercontent.com/9403e354708969d4c5f1262583294913bd238e8b38df640e2a7fc36a313bf686/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f72756c65732e676966"><img alt="Apply sorting and filtering rules" src="https://camo.githubusercontent.com/9403e354708969d4c5f1262583294913bd238e8b38df640e2a7fc36a313bf686/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f72756c65732e676966" width="30%"></img></a>
+<a href="https://camo.githubusercontent.com/d1e5e06816c8618a763167df14257950c278640c818912e841c8c6aa456b9077/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f647261672d6e2d64726f702e676966"><img alt="Edit captions quickly with drag-and-drop support" src="https://camo.githubusercontent.com/d1e5e06816c8618a763167df14257950c278640c818912e841c8c6aa456b9077/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f647261672d6e2d64726f702e676966" width="30%"></img></a>
+<a href="https://camo.githubusercontent.com/d7910b4cd73c24f69d541856298b33d891bb1a1a95ebf0a1df732968eb16d7ee/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f7461675f6d75742d6578636c75736976652e676966"><img alt="Select one-of-many" src="https://camo.githubusercontent.com/d7910b4cd73c24f69d541856298b33d891bb1a1a95ebf0a1df732968eb16d7ee/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f7461675f6d75742d6578636c75736976652e676966" width="30%"></img></a>
+<a href="https://camo.githubusercontent.com/19d92c2bd0d366c270c67de301ba07dadc65dcbcae8efdf027ed9ea627445ccb/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f72756c65732e676966"><img alt="Apply sorting and filtering rules" src="https://camo.githubusercontent.com/19d92c2bd0d366c270c67de301ba07dadc65dcbcae8efdf027ed9ea627445ccb/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f72756c65732e676966" width="30%"></img></a>
 
-<a href="https://camo.githubusercontent.com/74122b177a2f5a1cd4add5d749b90a49ac2f0cec631363ef861199a7c90566d7/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f63726f702e676966"><img alt="Quick cropping" src="https://camo.githubusercontent.com/74122b177a2f5a1cd4add5d749b90a49ac2f0cec631363ef861199a7c90566d7/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f63726f702e676966" width="30%"></img></a>
-<a href="https://camo.githubusercontent.com/d15df56575d4d69fe2cc04c5ed822e6cc95c0208185df3464a21fc351c4b04fb/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f636f6d706172652e676966"><img alt="Image comparison" src="https://camo.githubusercontent.com/d15df56575d4d69fe2cc04c5ed822e6cc95c0208185df3464a21fc351c4b04fb/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f636f6d706172652e676966" width="30%"></img></a>
-<a href="https://camo.githubusercontent.com/1583a08a56e63f4d6dae0c59f6572310558bb7c9f8e7b79e7e4e53af6e2663ee/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f6d61736b2d322e676966"><img alt="Draw masks manually or apply automatic detection and segmentation" src="https://camo.githubusercontent.com/1583a08a56e63f4d6dae0c59f6572310558bb7c9f8e7b79e7e4e53af6e2663ee/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f6d61736b2d322e676966" width="30%"></img></a>
+<a href="https://camo.githubusercontent.com/9575dbef8aa21ac5435f888f3ed77b9b40911c4cf5b5c01b89c8d8f959b7d799/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f63726f702e676966"><img alt="Quick cropping" src="https://camo.githubusercontent.com/9575dbef8aa21ac5435f888f3ed77b9b40911c4cf5b5c01b89c8d8f959b7d799/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f63726f702e676966" width="30%"></img></a>
+<a href="https://camo.githubusercontent.com/c4804b66c82287ecaac73e978687f87267d2108f2cd923c11b642fb4ffaf6d4c/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f636f6d706172652e676966"><img alt="Image comparison" src="https://camo.githubusercontent.com/c4804b66c82287ecaac73e978687f87267d2108f2cd923c11b642fb4ffaf6d4c/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f636f6d706172652e676966" width="30%"></img></a>
+<a href="https://camo.githubusercontent.com/fa15925abd069cbc3bb215ad8e0e95e0601f3b4ede3e6e216425e7f76c3fe1c4/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f6d61736b2d322e676966"><img alt="Draw masks manually or apply automatic detection and segmentation" src="https://camo.githubusercontent.com/fa15925abd069cbc3bb215ad8e0e95e0601f3b4ede3e6e216425e7f76c3fe1c4/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f6d61736b2d322e676966" width="30%"></img></a>
 
 
-<a href="https://camo.githubusercontent.com/b6cf81d56d9d4e9e2bbc8fb031e03e9380bc0a5c5e47b4885edd8ff0cc043b6b/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f636f6e642d666f6f74776561722d686169722d666c6f6f722e676966"><img alt="Transform tags using conditional rules" src="https://camo.githubusercontent.com/b6cf81d56d9d4e9e2bbc8fb031e03e9380bc0a5c5e47b4885edd8ff0cc043b6b/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f636f6e642d666f6f74776561722d686169722d666c6f6f722e676966" width="30%"></img></a>
-<a href="https://camo.githubusercontent.com/b094b255ba1d18d83253dba4f7f813ac6d64ea6cedac7330437eb0791479f062/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f6d756c7469656469742d666f6375732d636f6d707265737365642e676966"><img alt="Multi-Edit and Focus Mode" src="https://camo.githubusercontent.com/b094b255ba1d18d83253dba4f7f813ac6d64ea6cedac7330437eb0791479f062/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f6d756c7469656469742d666f6375732d636f6d707265737365642e676966" width="60%"></img></a>
+<a href="https://camo.githubusercontent.com/22b97e3c2448a5705e5863d5d07492ba873a786e743b09079adaf8eec9d7f5aa/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f636f6e642d666f6f74776561722d686169722d666c6f6f722e676966"><img alt="Transform tags using conditional rules" src="https://camo.githubusercontent.com/22b97e3c2448a5705e5863d5d07492ba873a786e743b09079adaf8eec9d7f5aa/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f636f6e642d666f6f74776561722d686169722d666c6f6f722e676966" width="30%"></img></a>
+<a href="https://camo.githubusercontent.com/0d8d40219228f30da756400ff3e085fd3453bf29fee29156b74e42d8555c547c/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f6d756c7469656469742d666f6375732d636f6d707265737365642e676966"><img alt="Multi-Edit and Focus Mode" src="https://camo.githubusercontent.com/0d8d40219228f30da756400ff3e085fd3453bf29fee29156b74e42d8555c547c/68747470733a2f2f7777772e616c6368656d697374732e63682f71617079712f6d756c7469656469742d666f6375732d636f6d707265737365642e676966" width="60%"></img></a>
 
 
 ## Features
@@ -92,7 +92,10 @@ These are the supported architectures with links to the original models.<br>
 Find more specialized finetuned models on [huggingface.co](https://huggingface.co/models).
 
 - **Tagging**<br>
-  Models for generating keyword captions for images and videos.
+  Models for generating keyword captions for images and videos.<br>
+  Mostly optimized for anime, but they also work well for photos.<br>
+  Tip: [Override tag thresholds](https://github.com/FennelFetish/qapyq/wiki/User-Guide-%E2%80%90-Captioning#tag-generation-overrides) in custom groups to ensure your core tags are present.
+
   - [JoyTag](https://github.com/fpgaminer/joytag)
   - [PixAI Tagger v0.9 (onnx)](https://huggingface.co/deepghs/pixai-tagger-v0.9-onnx), [PixAI Tagger v1.0](https://huggingface.co/pixai-labs/pixai-tagger-v1.0)
   - [WD (onnx)](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3) (eva02 recommended)
@@ -117,7 +120,7 @@ Find more specialized finetuned models on [huggingface.co](https://huggingface.c
 
 - **LLM**<br>
   Models for transforming existing captions/tags.
-  - Any model in GGUF format with embedded chat template, or separate jinja template file.
+  - Any LLM in GGUF format with embedded chat template, or separate jinja template file.
 
 - **Upscaling**<br>
   Models for resizing images to higher resolutions.
@@ -126,15 +129,15 @@ Find more specialized finetuned models on [huggingface.co](https://huggingface.c
 
 - **Masking**<br>
   Models for generating greyscale masks.
-  - Box Detection
+  - Detection (Rectangles)
     - YOLO/Adetailer detection models
       - Search for YOLO models on [huggingface.co](https://huggingface.co/models?pipeline_tag=object-detection).
-    - [Florence-2](https://huggingface.co/collections/microsoft/florence-6669f44df0d87d9c3bfb76de)
     - [Qwen3-VL](https://huggingface.co/collections/Qwen/qwen3-vl), [Qwen3.5 (GGUF)](https://huggingface.co/collections/unsloth/qwen35), [Qwen3.6 (GGUF)](https://huggingface.co/collections/unsloth/qwen36), [Qwen3.8 27B (GGUF)](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF), [Qwen4 (GGUF)](https://huggingface.co/collections/unsloth/qwen4)
-  - Segmentation / Background Removal
+  - Segmentation (Pixel-accurate with prompts)
+    - [SAM3](https://huggingface.co/wkentaro/sam3-onnx-models-v0.7.0) (image_encoder, language_encoder, decoder)
+  - Background Removal (Pixel-accurate)
     - [InSPyReNet](https://github.com/plemeri/InSPyReNet/blob/main/docs/model_zoo.md) (Plus_Ultra)
     - [RMBG-2.0](https://huggingface.co/briaai/RMBG-2.0)
-    - [Florence-2](https://huggingface.co/collections/microsoft/florence-6669f44df0d87d9c3bfb76de)
 
 - **Embedding**<br>
   Models for sorting images by their similarity to a prompt.
@@ -184,7 +187,7 @@ In combination with the Python version, the platform affects the version and ava
 | **ROCm 7.2**  | 2.11    | `onnxruntime-migraphx`<br>Python 3.10 and 3.12 | 🚫<br>[Compilation guide](https://github.com/JamePeng/llama-cpp-python/blob/main/docs/wiki/install.md) | 🚫 |
 | **CPU**       | 2.11    | `onnxruntime`<br>Python 3.10 - 3.14 | Python 3.10 - 3.14 | 🚫 |
 
-<sup>1</sup> For running WD/PixAI tagging models, YOLO detection and semantic sorting<br>
+<sup>1</sup> For running WD/PixAI v0.9 tagging models, YOLO, SAM3, and semantic sorting<br>
 <sup>2</sup> For running GGUF models<br>
 <sup>3</sup> Improves inference speed
 

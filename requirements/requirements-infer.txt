@@ -34,3 +34,6 @@ transparent-background; python_version < "3.14"
 # Image Upscaling
 spandrel
 spandrel_extra_arches
+
+# SAM3
+tokenizers
