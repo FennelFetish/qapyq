@@ -9,11 +9,12 @@ from infer.prompt_struct import Conversation
 class InferenceBackend(ABC):
     def __init__(self, config: dict[str, Any]):
         self.stop: list[str] = []
+        self.verboseLogs: bool = False
 
         self.thinkEndTags: tuple[str, ...] = ()
         self.printReasoning: bool = True
 
-        self.config: dict[str, Any]= {
+        self.config: dict[str, Any] = {
             "max_tokens": 1000,
             "temperature": 0.15,
             "top_p": 0.95,
@@ -33,6 +34,7 @@ class InferenceBackend(ABC):
 
     def setConfig(self, config: dict):
         if sampleCfg := config.get(Config.INFER_PRESET_SAMPLECFG_KEY):
+            self.verboseLogs = sampleCfg.pop("verbose", False)
             self.config.update(sampleCfg)
 
     def setThinkEnd(self, *tags: str) -> 'InferenceBackend':

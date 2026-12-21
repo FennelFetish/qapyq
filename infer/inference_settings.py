@@ -326,8 +326,11 @@ class InferencePresetWidget(InferenceSettingsWidget):
 
 
     def getRemoteInferenceConfig(self) -> RemoteInferenceConfig:
+        sampleCfg = self.toDict()
+        sampleCfg["verbose"] = self._menu.isVerboseLogsEnabled
+
         presetName = self.preset.currentText()
-        return RemoteInferenceConfig(self.configAttr, presetName, self.toDict())
+        return RemoteInferenceConfig(self.configAttr, presetName, sampleCfg)
 
     @classmethod
     def getRemoteMaskInferenceConfig(cls, maskPreset: dict) -> RemoteInferenceConfig | None:
@@ -427,3 +430,12 @@ class PresetMenu(QtWidgets.QMenu):
 
         actDefault = self.addAction("Reset to Defaults")
         self.default = actDefault.triggered
+
+        self.addSeparator()
+
+        self.actVerboseLogs = self.addAction("Verbose Logging")
+        self.actVerboseLogs.setCheckable(True)
+
+    @property
+    def isVerboseLogsEnabled(self) -> bool:
+        return self.actVerboseLogs.isChecked()

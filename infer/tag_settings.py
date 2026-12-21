@@ -357,6 +357,7 @@ class TagPresetWidget(TagSettingsWidget):
         preset.setdefault(precision.Config.KEY, precision.Config.DEFAULT)
 
         sampleCfg = self.toDict()
+        sampleCfg["verbose"] = self._menu.isVerboseLogsEnabled
 
         try:
             # The backend doesn't need the preset path, so remove it from the config to avoid model reloads via InferenceProc.setupTag().

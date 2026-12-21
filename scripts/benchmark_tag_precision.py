@@ -272,7 +272,6 @@ def runWorker(args: argparse.Namespace) -> int:
     from host.imagecache import ImageFile
     from infer import precision
     from infer.backend_config import BackendLoader
-    from infer.tag import tag as tagmod
 
     # stdout carries only protocol frames. Redirect Python-level prints to stderr
     # so backend logs can't corrupt the stream (same approach as main_inference.py).
@@ -287,18 +286,18 @@ def runWorker(args: argparse.Namespace) -> int:
     cfg["precision"] = args.worker
     backend = BackendLoader().getBackend(cfg)
 
-    # Both backends call ThresholdContext.getTags exactly once per file with the
+    # Both backends call TagBackend.getTags exactly once per file with the
     # final aggregated vector, so intercepting it captures the probabilities
     # without duplicating the image/video preprocessing.
     captured: list[bytes] = []
-    origGetTags = tagmod.ThresholdContext.getTags
+    origGetTags = backend.getTags
 
-    def capture(categories: object, probs: np.ndarray) -> str:
+    def capture(imgFile: ImageFile, probs: np.ndarray) -> str:
         """Stores the final probability vector and runs the normal thresholding."""
         captured.append(np.asarray(probs, dtype=np.float32).tobytes())
-        return origGetTags(categories, probs)
+        return origGetTags(imgFile, probs)
 
-    tagmod.ThresholdContext.getTags = staticmethod(capture)
+    backend.getTags = capture
 
     categories = []
     for name, cat in backend.categories.origCategories.items():

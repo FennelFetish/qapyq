@@ -17,7 +17,7 @@ class PixAiTag(WDTag):
 
         # inputs: 'input', shape = ['batch_size', 3, 448, 448]
         modelInput = self.model.get_inputs()[0]
-        self.modelTargetSize = modelInput.shape[-1]
+        self.imgInputSize = modelInput.shape[-1]
         self.inputName = modelInput.name
 
         self.outputNames = ['prediction']  # 'embedding', 'logits', 'prediction'
@@ -35,7 +35,7 @@ class PixAiTag(WDTag):
         # Blend onto white background
         if blend:
             alpha = img[:, :, 3:4]
-            imgWhite = np.full((self.modelTargetSize, self.modelTargetSize, 3), 1.0, dtype=np.float32)
+            imgWhite = np.full((self.imgInputSize, self.imgInputSize, 3), 1.0, dtype=np.float32)
             imgWhite *= 1.0 - alpha
             imgWhite += img[:, :, :3] * alpha
             img = imgWhite
@@ -54,8 +54,8 @@ class PixAiTag(WDTag):
         srcHeight, srcWidth, srcChannels = img.shape
 
         # Resize & squish to 448x448
-        interp = cv.INTER_LINEAR if max(srcWidth, srcHeight) < self.modelTargetSize else cv.INTER_AREA
-        img = cv.resize(img, (self.modelTargetSize, self.modelTargetSize), interpolation=interp)
+        interp = cv.INTER_LINEAR if max(srcWidth, srcHeight) < self.imgInputSize else cv.INTER_AREA
+        img = cv.resize(img, (self.imgInputSize, self.imgInputSize), interpolation=interp)
 
         blend = (srcChannels > 3)
         img = self._prepareMat(img, blend)
@@ -66,8 +66,8 @@ class PixAiTag(WDTag):
     @override
     def _loadVideo(self, imgFile: ImageFile) -> list[np.ndarray]:
         def converterFactory(w: int, h: int):
-            interp = videorw.Interpolation.AREA if max(w, h) < self.modelTargetSize else videorw.Interpolation.BILINEAR
-            return videorw.createFrameConverter(self.modelTargetSize, self.modelTargetSize, interpolation=interp, format="rgb24")
+            interp = videorw.Interpolation.AREA if max(w, h) < self.imgInputSize else videorw.Interpolation.BILINEAR
+            return videorw.createFrameConverter(self.imgInputSize, self.imgInputSize, interpolation=interp, format="rgb24")
 
         frames = imgFile.getVideoFramesCvMat(self.VIDEO_SAMPLE_FPS, self.VIDEO_MAX_FRAMES, converterFactory)
         frames = [self._prepareMat(frame) for frame in frames]

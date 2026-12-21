@@ -4,11 +4,10 @@ import onnxruntime as ort
 from typing_extensions import override
 
 from host.imagecache import ImageFile
-from config import Config
 from lib.csv import ColumnNameCsvLoader
 from infer.devmap import DevMap
 from infer import precision
-from .tag import CategoryBuilder, TagBackend, ThresholdContext, ThresholdMode
+from .tag import CategoryBuilder, TagBackend, ThresholdMode
 
 
 class WDTag(TagBackend):
@@ -17,10 +16,11 @@ class WDTag(TagBackend):
     MIN_CHAR_THRESH         = 0.15
 
     def __init__(self, config: dict):
-        super().__init__()
-        self.categories = SelectedTagsLoader.loadLabels(config["csv_path"])
-        self.setConfig(config)
+        categories = SelectedTagsLoader.loadLabels(config["csv_path"])
 
+        # Never enable: preload_dlls(directory="") loads the pip nvidia-cudnn/cublas DLLs on top of torch's
+        # already loaded cuDNN, making ORT silently return wrong results. torch is imported at module scope,
+        # so ORT resolves against torch's DLLs naturally. Only exists in onnxruntime-gpu anyway.
         # https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#preload-dlls
         #ort.preload_dlls(cuda=True, cudnn=True, msvc=True, directory="")
 
@@ -42,10 +42,13 @@ class WDTag(TagBackend):
         self.inputName    = modelInput.name
         self.outputNames  = [self.model.get_outputs()[0].name]
 
+        super().__init__(config, categories)
+
 
     @override
     def setConfig(self, config: dict):
-        sample: dict = config.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
+        super().setConfig(config)
+        sample = self.sampleCfg
 
         customThresholds = sample.get("group_thresholds", [])
         self.categories.update(customThresholds)
@@ -95,7 +98,7 @@ class WDTag(TagBackend):
             img = self._loadImage(imgFile)
             preds = self._run(img)[0]
 
-        return ThresholdContext.getTags(self.categories, preds)
+        return self.getTags(imgFile, preds)
 
 
 

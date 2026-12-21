@@ -3,11 +3,10 @@ import torch
 from transformers import AutoConfig, AutoModel, PreTrainedModel
 from typing_extensions import override
 
-from config import Config
 from host.imagecache import ImageFile
 from infer.devmap import DevMap
 from infer import precision
-from .tag import CategoryBuilder, TagBackend, ThresholdContext, ThresholdMode
+from .tag import CategoryBuilder, TagBackend, ThresholdMode
 
 
 class PixAiTagV1(TagBackend):
@@ -34,8 +33,6 @@ class PixAiTagV1(TagBackend):
 
 
     def __init__(self, config: dict):
-        super().__init__()
-
         half, bf16 = precision.Config.getHalfBf16(config)
         self.device, dtype = DevMap.getTorchDeviceDtype(half, bf16)
 
@@ -46,8 +43,8 @@ class PixAiTagV1(TagBackend):
         self.imgInputSize = int(getattr(modelConfig, "img_size", 1008))
         self.defaultThresholds: dict[str, float] = getattr(modelConfig, "category_best_threshold", None) or {}
 
-        self.categories = self._loadCategories(modelConfig)
-        self.setConfig(config)
+        categories = self._loadCategories(modelConfig)
+        super().__init__(config, categories)
 
     @staticmethod
     def _loadModelMixedPrecision(modelPath: str, device: torch.device, dtype: torch.dtype) -> tuple[PreTrainedModel, torch.dtype]:
@@ -88,14 +85,15 @@ class PixAiTagV1(TagBackend):
         return model, dtype
 
 
-    def _loadCategories(self, modelConfig) -> CategoryBuilder:
+    @classmethod
+    def _loadCategories(cls, modelConfig) -> CategoryBuilder:
         categorySizes: list[tuple[str, int]] = modelConfig.tags_split
         categories = [cat[0] for cat in categorySizes]
 
         tagNames: list[str] = []
         for name in modelConfig.tags:
-            name = self.removeUnderscore(name)
-            name = self.RENAMES.get(name, name)
+            name = cls.removeUnderscore(name)
+            name = cls.RENAMES.get(name, name)
             tagNames.append(name)
 
         tagCategories: list[int] = []
@@ -105,12 +103,13 @@ class PixAiTagV1(TagBackend):
         if len(tagCategories) != len(tagNames):
             raise ValueError(f"Failed to load tagging config: Tag category sizes do not match the tag list")
 
-        return CategoryBuilder(categories, self.CATEGORY_ORDER, tagNames, tagCategories)
+        return CategoryBuilder(categories, cls.CATEGORY_ORDER, tagNames, tagCategories)
 
 
     @override
     def setConfig(self, config: dict):
-        sample: dict = config.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
+        super().setConfig(config)
+        sample = self.sampleCfg
 
         customThresholds = sample.get("group_thresholds", [])
         self.categories.update(customThresholds)
@@ -158,7 +157,7 @@ class PixAiTagV1(TagBackend):
             img = self.loadImageSquare(imgFile, self.imgInputSize, rgb=True, padColor=0, blendColor=255)
             preds = self._predict(img[None])[0]
 
-        return ThresholdContext.getTags(self.categories, preds.cpu().numpy())
+        return self.getTags(imgFile, preds.cpu().numpy())
 
 
     @torch.inference_mode()

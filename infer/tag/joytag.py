@@ -5,11 +5,10 @@ import numpy as np
 from typing_extensions import override
 
 from host.imagecache import ImageFile
-from config import Config
 from infer import precision
 from infer.devmap import DevMap
 from .JoytagModels import VisionModel
-from .tag import CategoryBuilder, TagBackend, ThresholdContext, ThresholdMode
+from .tag import CategoryBuilder, TagBackend, ThresholdMode
 
 
 class JoyTag(TagBackend):
@@ -21,19 +20,18 @@ class JoyTag(TagBackend):
 
 
     def __init__(self, config: dict):
-        super().__init__()
+        modelDir: str = config["model_path"]
+        categories = self._loadCategories(modelDir)
 
         half, bf16 = precision.Config.getHalfBf16(config)
         self.device, self.dtype = DevMap.getTorchDeviceDtype(half, bf16)
 
-        modelDir: str = config["model_path"]
         self.model = VisionModel.load_model(modelDir).to(self.device).eval()
 
         modelDtype = precision.getModelMajorityDtype(self.model)
         self.autocastEnabled = (self.dtype != modelDtype)
 
-        self.categories = self._loadCategories(modelDir)
-        self.setConfig(config)
+        super().__init__(config, categories)
 
         # Log dtype
         msg = f"Loaded JoyTag as {str(modelDtype).removeprefix('torch.')}"
@@ -54,7 +52,8 @@ class JoyTag(TagBackend):
 
     @override
     def setConfig(self, config: dict):
-        sample: dict = config.get(Config.INFER_PRESET_SAMPLECFG_KEY, {})
+        super().setConfig(config)
+        sample = self.sampleCfg
 
         customThresholds = sample.get("group_thresholds", [])
         self.categories.update(customThresholds)
@@ -89,7 +88,7 @@ class JoyTag(TagBackend):
             img = self.loadImageSquare(imgFile, self.model.image_size, rgb=True)
             preds = self._predict(img[None])[0]
 
-        return ThresholdContext.getTags(self.categories, preds.cpu().numpy())
+        return self.getTags(imgFile, preds.cpu().numpy())
 
 
     @torch.inference_mode()

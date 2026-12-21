@@ -158,6 +158,7 @@ class LlamaCppBackend(InferenceBackend):
     def __init__(self, config: dict, chatTemplate: str = "", **kwargs):
         self._supportsSystemPrompt = True
         self._supportsThinking = True
+        self._lastVerboseLogs = False
 
         self._tpsStats = self.TpsStats()
         self._mtpStats = None
@@ -258,23 +259,30 @@ class LlamaCppBackend(InferenceBackend):
 
     @override
     def setConfig(self, config: dict):
-        if sampleCfg := config.get(Config.INFER_PRESET_SAMPLECFG_KEY):
-            self.config.update(sampleCfg)
-
+        super().setConfig(config)
         self.config["present_penalty"] = self.config.pop("presence_penalty", 0.0)
-
-        enableThinking = self.config.pop("think", False)
-        self.setThinking(enableThinking)
-
-    def setThinking(self, enabled: bool):
-        if not self._supportsThinking:
-            return
 
         chatHandler = (
             self.llm.chat_handler
             or self.llm._chat_handlers.get(self.llm.chat_format)
             or llama_chat_format.get_chat_completion_handler(self.llm.chat_format)
         )
+
+        if self._lastVerboseLogs != self.verboseLogs:
+            self.setVerbose(chatHandler)
+            self._lastVerboseLogs = self.verboseLogs
+
+        enableThinking = self.config.pop("think", False)
+        self.setThinking(chatHandler, enableThinking)
+
+    def setVerbose(self, chatHandler):
+        self.llm.set_verbosity(3 if self.verboseLogs else 1) # info / error
+        if hasattr(chatHandler, "verbose"):
+            chatHandler.verbose = self.verboseLogs
+
+    def setThinking(self, chatHandler, enabled: bool):
+        if not self._supportsThinking:
+            return
 
         # Must set both, 'enable_thinking' and 'extra_template_arguments["enable_thinking"]'
         # because some MTMDChatHandler subclasses don't update the dict on __call__().
@@ -379,9 +387,11 @@ class LlamaCppBackend(InferenceBackend):
         acceptText = ""
         if (mtpStats := self._mtpStats) is not None:
             stats = self.llm.last_speculative_stats
-            #print(f"Sustained: {stats['sustained_tokens_per_second']:.02f} tok/s")
             mtpStats.tokensAccepted += stats["accepted"]
             mtpStats.tokensVerified += stats["verified"]
+
+            if self.verboseLogs:
+                print(f"Sustained generation with speculative decoding: {stats['sustained_tokens_per_second']:.02f} tok/s")
 
             try:
                 acceptRate = 100 * mtpStats.tokensAccepted / mtpStats.tokensVerified

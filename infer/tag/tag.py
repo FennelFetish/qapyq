@@ -1,9 +1,10 @@
 from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections import Counter
-from typing import Iterable, Iterator, NamedTuple, Sequence, TypeVar
+from typing import Any, Iterable, Iterator, NamedTuple, Sequence, TypeVar
 import cv2 as cv
 import numpy as np
+from config import Config
 from host.imagecache import ImageFile
 from infer.backend_config import TagDefault
 from lib import videorw
@@ -52,25 +53,17 @@ class ThresholdContext:
     and thus possibly change the thresholds for other categories. Global adaptive thresholds are unaffected by category-splits.
     """
 
-    def __init__(self, labels: np.ndarray, probs: np.ndarray):
+    def __init__(self, labels: np.ndarray, probs: np.ndarray, logForFile: str | None = None):
         self.labels = labels
         self.probs = probs
         self.dtype = probs.dtype.type
+        self.logForFile = logForFile
 
         self._sortedProbs: np.ndarray | None = None
         self._diffs: np.ndarray = None
 
         self._pos: int = 0
         self._clusters: list[tuple[np.floating, np.floating, np.floating]] = []
-
-    @staticmethod
-    def getTags(categories: CategoryBuilder, probs: np.ndarray) -> str:
-        ctx = ThresholdContext(categories.tagNames, probs)
-        return SEP.join(
-            tag
-            for group in categories.sortGroups
-            for tag in ctx.getGroupTags(group)
-        )
 
     def getGroupTags(self, categories: Iterable[TagCategory]) -> list[str]:
         selections: list[np.ndarray] = []
@@ -92,7 +85,10 @@ class ThresholdContext:
                     threshold = self.calcAdaptiveThreshold(threshold, cat.mode.strict)
                     threshold = max(threshold, self.dtype(cat.minThreshold))
 
-                selections.append(cat.indexes[catProbs > threshold])
+                #print(f"threshold: {threshold}, clusters: {len(self._clusters)}")
+                filtered = cat.indexes[catProbs > threshold]
+                if filtered.size:
+                    selections.append(filtered)
 
         if not selections:
             return []
@@ -105,13 +101,14 @@ class ThresholdContext:
             select = np.concatenate(selections)
             select.sort()
 
-        order = np.argsort(-self.probs[select], kind="stable")
-        tags  = self.labels[select[order]].tolist()
+        order  = np.argsort(-self.probs[select], kind="stable")
+        select = select[order]
+        tags   = self.labels[select].tolist()
 
-        # print("---")
-        # scores = self.probs[select[order]].tolist()
-        # for t, s in zip(tags, scores):
-        #     print(f"{s:.05f}  {t}")
+        if self.logForFile:
+            scores = self.probs[select].tolist()
+            scoreText = "\n".join(f"  {s:.05f}  {t}" for t, s in zip(tags, scores))
+            print(f"Tag probabilities for {self.logForFile}:\n{scoreText}")
 
         return tags
 
@@ -322,14 +319,30 @@ class TagBackend(ABC):
     VIDEO_MAX_FRAMES = 48
     VIDEO_BATCH_SIZE = 8
 
+    def __init__(self, config: dict, categories: CategoryBuilder):
+        self.categories = categories
+        self.sampleCfg: dict[str, Any] = {}
+        self.verboseLogs: bool = False
 
-    @abstractmethod
+        self.setConfig(config)
+
+
     def setConfig(self, config: dict):
-        ...
+        self.sampleCfg = config.get(Config.INFER_PRESET_SAMPLECFG_KEY) or {}
+        self.verboseLogs = self.sampleCfg.pop("verbose", False)
 
     @abstractmethod
     def tag(self, imgFile: ImageFile) -> str:
         ...
+
+    def getTags(self, imgFile: ImageFile, probs: np.ndarray) -> str:
+        logForFile = imgFile.file if self.verboseLogs else None
+        ctx = ThresholdContext(self.categories.tagNames, probs, logForFile)
+        return SEP.join(
+            tag
+            for group in self.categories.sortGroups
+            for tag in ctx.getGroupTags(group)
+        )
 
 
     @staticmethod
