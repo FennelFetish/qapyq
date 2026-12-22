@@ -5,10 +5,19 @@ import numpy as np
 import ui.export_settings as export
 from config import Config
 from infer.model_settings import ModelSettingsWindow
+from lib import qtlib
+from lib.mask_macro import MaskingMacro, MacroOpItem
 from .mask import MaskTool, MaskItem
 from . import mask_ops
-from lib.mask_macro import MaskingMacro, MacroOpItem
-from lib.qtlib import MenuComboBox, SaveButton
+
+
+PREFIX_GENERATE  = "Generate: "
+PREFIX_CONDITION = "Condition: "
+PREFIX_DETECT    = "Detect: "
+PREFIX_SEGMENT   = "Segment: "
+PREFIX_MACRO     = "Macro: "
+
+PREFIXES = frozenset(prefix.rstrip(": ") for prefix in (PREFIX_GENERATE, PREFIX_CONDITION, PREFIX_DETECT, PREFIX_SEGMENT, PREFIX_MACRO))
 
 
 class MaskToolBar(QtWidgets.QToolBar):
@@ -18,10 +27,13 @@ class MaskToolBar(QtWidgets.QToolBar):
         self.ops: dict[str, mask_ops.MaskOperation] = {}
         self.selectedOp: mask_ops.MaskOperation = None
 
+        self._recentOps = RecentMaskOps(self)
+
         layout = QtWidgets.QGridLayout()
         layout.setContentsMargins(1, 1, 1, 1)
-        layout.setRowStretch(2, 1)
+        layout.setRowStretch(3, 1)
         layout.addWidget(self._buildLayers())
+        layout.addWidget(self._recentOps)
         layout.addWidget(self._buildOps())
         layout.addWidget(self._buildHistory())
         layout.addWidget(self._buildMacro())
@@ -29,11 +41,11 @@ class MaskToolBar(QtWidgets.QToolBar):
         self.exportWidget = export.ExportWidget("mask", maskTool.tab.filelist, showInterpolation=False)
         layout.addWidget(self.exportWidget)
 
-        btnReload = SaveButton("Reload")
+        btnReload = qtlib.SaveButton("Reload")
         btnReload.clicked.connect(self._reloadMask)
         layout.addWidget(btnReload)
 
-        self.btnExport = SaveButton("Export")
+        self.btnExport = qtlib.SaveButton("Export")
         self.btnExport.clicked.connect(self.maskTool.exportMask)
         layout.addWidget(self.btnExport)
 
@@ -52,6 +64,7 @@ class MaskToolBar(QtWidgets.QToolBar):
         self.addWidget(widget)
 
         self.setMaximumWidth(180)
+        self._recentOps.updateButtons()
 
     def _buildLayers(self):
         layout = QtWidgets.QGridLayout()
@@ -88,39 +101,13 @@ class MaskToolBar(QtWidgets.QToolBar):
         return self.layerGroup
 
     def _buildOps(self):
-        shortcutLayout = QtWidgets.QHBoxLayout()
-        shortcutLayout.setContentsMargins(0, 0, 0, 0)
-
-        btnBrush = QtWidgets.QPushButton("B")
-        btnBrush.clicked.connect(lambda: self.selectOp("brush"))
-        shortcutLayout.addWidget(btnBrush)
-
-        btnFill = QtWidgets.QPushButton("F")
-        btnFill.clicked.connect(lambda: self.selectOp("fill"))
-        shortcutLayout.addWidget(btnFill)
-
-        btnClear = QtWidgets.QPushButton("C")
-        btnClear.clicked.connect(lambda: self.selectOp("clear"))
-        shortcutLayout.addWidget(btnClear)
-
-        btnInvert = QtWidgets.QPushButton("I")
-        btnInvert.clicked.connect(lambda: self.selectOp("invert"))
-        shortcutLayout.addWidget(btnInvert)
-
-        btnMorph = QtWidgets.QPushButton("M")
-        btnMorph.clicked.connect(lambda: self.selectOp("morph"))
-        shortcutLayout.addWidget(btnMorph)
-
-        btnGauss = QtWidgets.QPushButton("G")
-        btnGauss.clicked.connect(lambda: self.selectOp("blur_gauss"))
-        shortcutLayout.addWidget(btnGauss)
-
         self.opLayout = QtWidgets.QVBoxLayout()
         self.opLayout.setContentsMargins(1, 1, 1, 1)
-        self.opLayout.addLayout(shortcutLayout)
 
-        self.cboOperation = MenuComboBox("Operations")
+        self.cboOperation = qtlib.MenuComboBox("Operations")
         self.cboOperation.currentIndexChanged.connect(self.onOpChanged)
+        self.cboOperation.menu.aboutToShow.connect(self._recentOps.ignoreCurrentOp)
+        self.cboOperation.menu.aboutToHide.connect(self._recentOps.pushCurrentOp)
         self.opLayout.addWidget(self.cboOperation)
 
         self._reloadOps()
@@ -136,6 +123,7 @@ class MaskToolBar(QtWidgets.QToolBar):
     def _onPresetsChanged(self, configAttr: str):
         if configAttr == "inferMaskPresets":
             self._reloadOps()
+            self._recentOps.updateButtons()
 
     @Slot()
     def _reloadOps(self):
@@ -191,8 +179,8 @@ class MaskToolBar(QtWidgets.QToolBar):
             self.cboOperation.addSeparator()
 
             generateMenu = self.cboOperation.addSubmenu("Generate")
-            self.cboOperation.addSubmenuItem(generateMenu, "Detect Padding", "Generate: ", "detect_pad")
-            self.cboOperation.addSubmenuItem(generateMenu, "Centroid Rectangle", "Generate: ", "centroid_rect")
+            self.cboOperation.addSubmenuItem(generateMenu, "Detect Padding", PREFIX_GENERATE, "detect_pad")
+            self.cboOperation.addSubmenuItem(generateMenu, "Centroid Rectangle", PREFIX_GENERATE, "centroid_rect")
 
             # Add detect / segment operations
             detectMenu = self.cboOperation.addSubmenu("Detect")
@@ -210,9 +198,9 @@ class MaskToolBar(QtWidgets.QToolBar):
 
             # Add conditions
             condMenu = self.cboOperation.addSubmenu("Conditions")
-            self.cboOperation.addSubmenuItem(condMenu, "Color Range", "Condition: ", "cond_color")
-            self.cboOperation.addSubmenuItem(condMenu, "Filled Area", "Condition: ", "cond_area")
-            self.cboOperation.addSubmenuItem(condMenu, "Region Count", "Condition: ", "cond_regions")
+            self.cboOperation.addSubmenuItem(condMenu, "Color Range", PREFIX_CONDITION, "cond_color")
+            self.cboOperation.addSubmenuItem(condMenu, "Filled Area", PREFIX_CONDITION, "cond_area")
+            self.cboOperation.addSubmenuItem(condMenu, "Region Count", PREFIX_CONDITION, "cond_regions")
 
             # Add macro operations
             macroMenu = self.cboOperation.addSubmenu("Macros")
@@ -241,16 +229,16 @@ class MaskToolBar(QtWidgets.QToolBar):
         if self._isDetectionPreset(preset):
             key = f"detect {preset}"
             self.ops[key] = mask_ops.DetectMaskOperation(self.maskTool, preset)
-            self.cboOperation.addSubmenuItem(detectMenu, preset, "Detect: ", key)
+            self.cboOperation.addSubmenuItem(detectMenu, preset, PREFIX_DETECT, key)
         else:
             key = f"segment {preset}"
             self.ops[key] = mask_ops.SegmentMaskOperation(self.maskTool, preset)
-            self.cboOperation.addSubmenuItem(segmentMenu, preset, "Segment: ", key)
+            self.cboOperation.addSubmenuItem(segmentMenu, preset, PREFIX_SEGMENT, key)
 
     def _buildMacroOp(self, macroMenu, name, path):
         key = f"macro {name}"
         self.ops[key] = mask_ops.MacroMaskOperation(self.maskTool, name, path)
-        self.cboOperation.addSubmenuItem(macroMenu, name, "Macro: ", key)
+        self.cboOperation.addSubmenuItem(macroMenu, name, PREFIX_MACRO, key)
 
     @Slot()
     def _openModelSettings(self):
@@ -455,3 +443,103 @@ class MaskToolBar(QtWidgets.QToolBar):
 
         if dialog.exec() == QtWidgets.QMessageBox.StandardButton.Yes:
             self.maskTool.resetLayers()
+
+
+
+class RecentMaskOps(QtWidgets.QGroupBox):
+    def __init__(self, toolbar: MaskToolBar):
+        super().__init__("Recent Operations")
+        self.toolbar = toolbar
+
+        self._buttonKeys: dict[QtWidgets.QPushButton, str] = {}
+        self._ignoreKey: str = ""
+
+        layout = QtWidgets.QGridLayout()
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(2)
+
+        rows = Config.maskRecentRows
+        for i in range(rows * 2):
+            btn = QtWidgets.QPushButton()
+            btn.setFixedHeight(22)
+            btn.setStyleSheet("text-align: left; padding: 0px 2px")
+            qtlib.setFontSize(btn, 0.9)
+            btn.hide()
+
+            btn.clicked.connect(lambda _, btn=btn: self._selectRecentOp(btn))
+            self._buttonKeys[btn] = ""
+
+            col, row = divmod(i, rows)
+            layout.addWidget(btn, row, col)
+
+        self.setLayout(layout)
+        self.hide()
+
+    def updateButtons(self):
+        cboOperation = self.toolbar.cboOperation
+
+        validKeys = iter(
+            (key, cboOperation.itemText(index))
+            for key in filter(None, Config.maskRecentOps)
+            if (index := cboOperation.findData(key)) >= 0
+        )
+
+        hasVisible = False
+        for btn in self._buttonKeys:
+            key, text = next(validKeys, ("", ""))
+            self._buttonKeys[btn] = key
+
+            prefix, *rest = text.split(":", 1)
+            if rest and prefix in PREFIXES:
+                label = rest[0].lstrip()
+            else:
+                label = text
+
+            btn.setText(label)
+            btn.setToolTip(text)
+
+            btn.setVisible(show := bool(label))
+            hasVisible |= show
+
+        if hasVisible:
+            self.show()
+
+    def _selectRecentOp(self, senderButton: QtWidgets.QPushButton):
+        cboOperation = self.toolbar.cboOperation
+        key = self._buttonKeys[senderButton]
+        index = cboOperation.findData(key)
+        if index >= 0:
+            cboOperation.setCurrentIndex(index)
+
+    @Slot()
+    def ignoreCurrentOp(self):
+        """Runs before opening the menu: Sets the current op key so it's ignored when closing the menu without selecting a new op (e.g. ESC after scrolling)."""
+        self._ignoreKey = self.toolbar.cboOperation.currentData() or ""
+
+    @Slot()
+    def pushCurrentOp(self):
+        """Runs deferred after closing the menu: Adds the new op key to the recent entries. Clears the ignored key."""
+        QTimer.singleShot(5, self._pushOp)
+
+    @Slot()
+    def _pushOp(self):
+        key = self.toolbar.cboOperation.currentData()
+
+        ignoreKey = self._ignoreKey
+        self._ignoreKey = ""
+        if key == ignoreKey:
+            return
+
+        recentKeys = list(self._buttonKeys.values())
+        if key in recentKeys:
+            return
+
+        try:
+            idxEmpty = recentKeys.index("")
+            recentKeys[idxEmpty] = key
+        except ValueError:
+            recentKeys = recentKeys[1:]
+            recentKeys.append(key)
+
+        Config.maskRecentOps = recentKeys
+        self.updateButtons()

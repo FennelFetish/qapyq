@@ -78,6 +78,8 @@ class Config:
     # Mask
     maskSuffix              = "-masklabel"
     maskHistorySize         = 20
+    maskRecentRows          = 3
+    maskRecentOps           = list[str]()
 
     # JSON Keys
     keysCaption             = ["caption"]
@@ -234,6 +236,8 @@ class Config:
 
         cls.maskSuffix            = data.get("mask_suffix", cls.maskSuffix)
         cls.maskHistorySize       = int(data.get("mask_history_size", cls.maskHistorySize))
+        cls.maskRecentRows        = int(data.get("mask_recent_rows", cls.maskRecentRows))
+        cls.maskRecentOps         = data.get("mask_recent_ops", cls.maskRecentOps)
 
         cls.keysCaption           = data.get("keys_caption", cls.keysCaption)
         cls.keysCaptionDefault    = data.get("keys_caption_default", cls.keysCaptionDefault)
@@ -319,6 +323,8 @@ class Config:
 
         data["mask_suffix"]                 = cls.maskSuffix
         data["mask_history_size"]           = cls.maskHistorySize
+        data["mask_recent_rows"]            = cls.maskRecentRows
+        data["mask_recent_ops"]             = cls.maskRecentOps
 
         data["keys_caption"]                = cls.keysCaption
         data["keys_caption_default"]        = cls.keysCaptionDefault
