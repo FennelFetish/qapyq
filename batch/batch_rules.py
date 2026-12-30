@@ -266,14 +266,14 @@ class BatchRules(QtWidgets.QWidget):
         layout.setColumnStretch(3, 1)
 
         row = 0
-        layout.addWidget(QtWidgets.QLabel("Load key:"), row, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(QtWidgets.QLabel("Load Key:"), row, 0, Qt.AlignmentFlag.AlignTop)
 
         self.srcSelector = FileTypeSelector(showTxtType=False)
         self.srcSelector.fileTypeUpdated.connect(self.updatePreview)
         layout.addLayout(self.srcSelector, row, 1)
 
         row += 1
-        layout.addWidget(QtWidgets.QLabel("Storage key:"), row, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(QtWidgets.QLabel("Storage Key:"), row, 0, Qt.AlignmentFlag.AlignTop)
 
         self.destSelector = FileTypeSelector(showTxtType=False, defaultValue="refined")
         layout.addLayout(self.destSelector, row, 1)

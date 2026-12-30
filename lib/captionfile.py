@@ -225,7 +225,7 @@ class FileTypeSelector(QtWidgets.QHBoxLayout):
 
     @name.setter
     def name(self, name: str) -> None:
-        self.cboKey.setEditText(name)
+        self.cboKey.setKey(name)
 
 
     def setTextFieldFixedWidth(self, width: int):
@@ -362,7 +362,7 @@ class CaptionKeyComboBox(qtlib.MenuComboBox):
             actSetup = self.addMenuAction("Setup Keys...")
             actSetup.triggered.connect(self._openKeySetting)
 
-            self.setEditText(currentText)
+            self.setKey(currentText)
 
     @Slot()
     def _openKeySetting(self):
@@ -373,8 +373,15 @@ class CaptionKeyComboBox(qtlib.MenuComboBox):
     def setKeyType(self, keyType: str):
         self.currentType = keyType
         self.reloadKeys()
-        self.setEditText(self.selectedKeys[keyType])
+        self.setKey(self.selectedKeys[keyType])
         self.setEnabled(keyType != FileTypeSelector.TYPE_TXT)
+
+    def setKey(self, key: str):
+        index = self.findText(key)
+        if index >= 0:
+            self.setCurrentIndex(index)
+        else:
+            self.setEditText(key)
 
     @Slot(str)
     def _onTextChanged(self, text: str):

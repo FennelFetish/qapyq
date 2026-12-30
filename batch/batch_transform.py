@@ -67,7 +67,7 @@ class BatchTransform(QtWidgets.QWidget):
         row += 1
         self.destSelector = FileTypeSelector(defaultValue="refined")
         self.destSelector.setFixedType(FileTypeSelector.TYPE_CAPTIONS)
-        layout.addWidget(QtWidgets.QLabel("Default storage key:"), row, 0)
+        layout.addWidget(QtWidgets.QLabel("Default Storage Key:"), row, 0)
         layout.addLayout(self.destSelector, row, 1)
 
         self.cboOverwriteMode = QtWidgets.QComboBox()

@@ -128,7 +128,7 @@ class BatchApply(QtWidgets.QWidget):
         layout.setColumnMinimumWidth(4, 4)
 
         row = 0
-        layout.addWidget(QtWidgets.QLabel("Storage type:"), row, 0)
+        layout.addWidget(QtWidgets.QLabel("Storage Type:"), row, 0)
 
         self.cboWriteMode = QtWidgets.QComboBox()
         self.cboWriteMode.addItem("Separate .txt files (replace)", WriteMode.SeparateReplace)
@@ -151,7 +151,7 @@ class BatchApply(QtWidgets.QWidget):
         layout.addWidget(self.txtDestFilePath, row, 5, 1, 2)
 
         row += 1
-        self.lblDestKey = QtWidgets.QLabel("Storage key:")
+        self.lblDestKey = QtWidgets.QLabel("Storage Key:")
         layout.addWidget(self.lblDestKey, row, 0)
 
         self.destSelector = FileTypeSelector()
@@ -194,7 +194,7 @@ class BatchApply(QtWidgets.QWidget):
         layout.setColumnStretch(3, 1)
         layout.setColumnMinimumWidth(2, 4)
 
-        layout.addWidget(QtWidgets.QLabel("Storage key:"), 0, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(QtWidgets.QLabel("Storage Key:"), 0, 0, Qt.AlignmentFlag.AlignTop)
 
         self.backupDestSelector = FileTypeSelector(showTxtType=False, defaultValue="backup")
         self.backupDestSelector.type = FileTypeSelector.TYPE_CAPTIONS

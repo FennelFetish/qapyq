@@ -72,7 +72,7 @@ class BatchCaption(QtWidgets.QWidget):
         row += 1
         self.destCaption = FileTypeSelector()
         self.destCaption.setFixedType(FileTypeSelector.TYPE_CAPTIONS)
-        layout.addWidget(QtWidgets.QLabel("Default storage key:"), row, 0)
+        layout.addWidget(QtWidgets.QLabel("Default Storage Key:"), row, 0)
         layout.addLayout(self.destCaption, row, 1)
 
         self.cboOverwriteMode = QtWidgets.QComboBox()
@@ -113,7 +113,7 @@ class BatchCaption(QtWidgets.QWidget):
         row = 0
         self.destTag = FileTypeSelector()
         self.destTag.setFixedType(FileTypeSelector.TYPE_TAGS)
-        layout.addWidget(QtWidgets.QLabel("Storage key:"), row, 0)
+        layout.addWidget(QtWidgets.QLabel("Storage Key:"), row, 0)
         layout.addLayout(self.destTag, row, 1)
 
         self.chkTagSkipExisting = QtWidgets.QCheckBox("Skip file if key exists")
