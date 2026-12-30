@@ -61,7 +61,7 @@ class GalleryHeader(QtWidgets.QWidget):
     @property
     def folderFiles(self) -> Iterable[str]:
         if self.path == self.ALL_FILES_DIR:
-            return (file for file in self.tab.filelist.getFiles())
+            return self.tab.filelist.getFiles()
         else:
             return (file for file in self.tab.filelist.getFiles() if os.path.dirname(file) == self.path)
 
@@ -74,6 +74,16 @@ class GalleryHeader(QtWidgets.QWidget):
     def openFilesInNewTab(self):
         newTab: ImgTab = self.tab.mainWindow.addTab()
         newTab.filelist.loadFilesFixed(self.folderFiles, self.tab.filelist)
+
+    @Slot()
+    def reloadFolder(self):
+        if self.path == self.ALL_FILES_DIR:
+            return
+
+        if missing := {file for file in self.folderFiles if not os.path.isfile(file)}:
+            self.tab.filelist.filterFiles(lambda file: file not in missing)
+
+        self.tab.filelist.loadAppend((self.path,))
 
     @Slot()
     def removeFiles(self):
@@ -113,6 +123,10 @@ class MenuLabel(QtWidgets.QLabel):
 
         actOpenFiles = menu.addAction("Open Files in New Tab")
         actOpenFiles.triggered.connect(header.openFilesInNewTab)
+
+        actReloadFolder = menu.addAction("Reload Folder")
+        actReloadFolder.triggered.connect(header.reloadFolder)
+        actReloadFolder.setEnabled(header.path != header.ALL_FILES_DIR)
 
         menu.addSeparator()
 
